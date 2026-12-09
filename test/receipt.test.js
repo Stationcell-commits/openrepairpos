@@ -116,8 +116,7 @@ test('80mm invoice receipt shows the right totals (taxes added)', () => {
   assert.ok(html.includes(money(1.75)), 'TPS 1,75 must show');
   assert.ok(html.includes(money(3.49)), 'TVQ 3,49 must show');
   assert.ok(html.includes('TPS (5 %)'));
-  assert.ok(html.includes('Stationcell'));
-  assert.ok(html.includes('font-size:24px'), 'store name must be a very big bold title');
+  assert.ok(html.includes('<img src="/logo.png" class="r-logo" alt="StationCell">'), 'receipt must show the shop logo instead of the store name');
 });
 
 test('80mm invoice receipt with taxes included extracts them', () => {
