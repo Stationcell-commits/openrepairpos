@@ -425,7 +425,7 @@ function invoiceReceiptHTML(inv, S) {
       ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(inv.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(inv.tax2))
       : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(inv.tax)));
   return `<div>
-    <div class="r-center"><b style="font-size:17px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    <div class="r-center"><b style="font-size:24px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
     <div class="r-center"><b style="font-size:16px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
     <div>Client : ${esc(inv.customer_name || 'Walk-in')}</div>
@@ -449,7 +449,7 @@ function ticketReceiptHTML(t, S, trackUrl) {
   const sep = '<div class="r-sep"></div>';
   const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
   return `<div>
-    <div class="r-center"><b style="font-size:17px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    <div class="r-center"><b style="font-size:24px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
     <div class="r-center"><b style="font-size:16px">Reçu de réparation ${esc(t.number)}</b><br>${dt(t.created_at)}</div>
     <div>Client : ${esc(t.customer_name)} ${esc(t.customer_phone)}</div>
