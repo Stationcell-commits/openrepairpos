@@ -125,6 +125,12 @@ const MIGRATIONS = [
   ALTER TABLE invoices ADD COLUMN tax2 REAL NOT NULL DEFAULT 0;
   UPDATE invoices SET tax1 = tax;
   `,
+  // Per-sale "taxes included" choice, made at the POS: the line prices already
+  // include TPS/TVQ, so the taxes are extracted from the price instead of added.
+  // Old invoices keep tax_inclusive = 0 (taxes added), so nothing changes for them.
+  `
+  ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {
