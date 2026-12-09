@@ -108,6 +108,7 @@ const DEFAULT_SETTINGS = {
   p4c_search_url: 'https://parts4cells.com/catalogsearch/result/?q={query}&utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links',
   p4c_account_email: '',
   repair_types: ['Screen replacement', 'Battery replacement', 'Charging port', 'Back glass', 'Camera', 'Water damage', 'Diagnostics', 'Data recovery', 'Software', 'Other'],
+  pos_sections: ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation'],  // buttons on the point-of-sale screen; an item shows under the section matching its category
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
   commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
   webhooks: [],                  // [{ url, events: ['*'] | ['ticket.created', ...] }]
@@ -140,7 +141,7 @@ function updateSettings(patch) {
     });
   }
   if ('commission_basis' in patch && !['profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('commission_basis must be profit or revenue');
-  const LISTS = ['ticket_statuses', 'closed_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields'];
+  const LISTS = ['ticket_statuses', 'closed_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields', 'pos_sections'];
   for (const k of LISTS) {
     if (!(k in patch)) continue;
     if (!Array.isArray(patch[k])) throw new AppError(`${k} must be a list`);
@@ -167,6 +168,11 @@ function updateSettings(patch) {
   });
   return getSettings();
 }
+
+// Point-of-sale sections match item categories ignoring case, accents and extra spaces,
+// so an item categorised "etuis" still shows under the "Étuis" button.
+const normalizeSection = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const sectionMatches = (category, section) => normalizeSection(category) !== '' && normalizeSection(category) === normalizeSection(section);
 
 function nextNumber(table, prefix) {
   const r = get(`SELECT COUNT(*) AS c FROM ${table}`);
@@ -952,7 +958,7 @@ function dashboard() {
 
 module.exports = {
   friendlyError, importItems,
-  AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
+  AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
