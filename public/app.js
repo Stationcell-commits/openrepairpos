@@ -579,7 +579,7 @@ async function pagePOS(el) {
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || (section ? '<div class="muted">No items in this section</div>' : '<div class="muted">No match</div>');
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
-  const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: i.price, taxable: i.taxable }); draw(); };
+  const add = (i) => { const l = cart.find((x) => x.item_id === i.id && x.description === i.name); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: i.price, taxable: i.taxable }); draw(); };
   const totals = () => {
     const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
     const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
@@ -617,7 +617,7 @@ async function pagePOS(el) {
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
   const draw = () => {
-    $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td>${esc(l.description)}</td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"></td><td style="width:96px"><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></td><td><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</table>
+    $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td><input type="text" value="${esc(l.description)}" data-d="${i}" aria-label="Description" placeholder="Modèle du téléphone…"></td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"></td><td style="width:96px"><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></td><td><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Discount</label><input type="number" min="0" step="0.01" id="disc" value="${discount || ''}" style="width:110px"></div>
       <div class="row" style="margin-top:8px"><label class="check" style="margin:0"><input type="checkbox" id="taxincl" ${taxInclusive ? 'checked' : ''}> Taxes incluses</label></div>
       <table class="totals" id="tot" style="margin-top:8px"></table>
@@ -626,6 +626,7 @@ async function pagePOS(el) {
     drawTotals();
     $$('[data-q]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.q].qty = Math.max(0, Number(x.value) || 0); drawTotals(); }));
     $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, Number(x.value) || 0); drawTotals(); }));
+    $$('[data-d]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.d].description = x.value; }));
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
     if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
     if ($('#taxincl')) $('#taxincl').onchange = (e) => { taxInclusive = e.target.checked; drawTotals(); };
