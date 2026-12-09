@@ -119,6 +119,7 @@ test('80mm invoice receipt shows the right totals (taxes added)', () => {
   assert.ok(html.includes('TPS (5 %)'));
   assert.ok(html.includes('data:image/png;base64,'), 'receipt must embed the shop logo so it prints without loading a file');
   assert.ok(html.includes('class="r-logo"'), 'logo must carry the receipt logo class');
+  assert.ok(html.includes('VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES'), 'receipt must show the shop tagline under the logo');
 });
 
 test('80mm invoice receipt with taxes included extracts them', () => {
