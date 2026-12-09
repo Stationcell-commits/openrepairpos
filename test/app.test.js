@@ -101,6 +101,22 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     await call('PUT', '/api/settings', { tax_rate_2: 9.975 });
   });
 
+  await t.test('POS sections setting round-trips and matches categories ignoring case and accents', async () => {
+    // defaults come from the code when the key is absent from the database
+    assert.deepEqual((await call('GET', '/api/settings')).body.pos_sections, ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation']);
+    assert.equal((await call('PUT', '/api/settings', { pos_sections: 'not a list' })).status, 400);
+    await call('PUT', '/api/settings', { pos_sections: ['  Étuis ', '', 'Câble', 'Câble'] });
+    assert.deepEqual((await call('GET', '/api/settings')).body.pos_sections, ['Étuis', 'Câble']);
+    await call('PUT', '/api/settings', { pos_sections: ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation'] });
+    const { normalizeSection, sectionMatches } = require('../src/services');
+    assert.equal(normalizeSection('Étuis'), 'etuis');
+    assert.equal(normalizeSection('  CÂBLE '), 'cable');
+    assert.ok(sectionMatches('etuis', 'Étuis'));
+    assert.ok(sectionMatches('TEMPERED GLASS', 'Tempered glass'));
+    assert.ok(!sectionMatches('Câble', 'Étuis'));
+    assert.ok(!sectionMatches('', 'Étuis'));
+  });
+
   await t.test('retail sale deducts stock, void returns it', async () => {
     const inv = (await call('POST', '/api/invoices', { lines: [{ item_id: part.id, qty: 1 }] })).body;
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 1);
