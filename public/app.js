@@ -674,8 +674,41 @@ async function pageInvoice(el, id) {
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  // Compact 80mm thermal receipt for a POS printer: same sale, narrow layout.
+  const receiptDoc = () => {
+    const sep = '<div class="r-sep"></div>';
+    const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
+    const taxRows = i.tax_inclusive
+      ? ((i.tax2 || 0) > 0
+        ? row(`dont ${esc(S.tax_label || 'Tax 1')} incluse`, money(i.tax1)) + row(`dont ${esc(S.tax_label_2 || 'Tax 2')} incluse`, money(i.tax2))
+        : row(`dont ${esc(S.tax_label || 'Tax')} incluse`, money(i.tax)))
+      : ((i.tax2 || 0) > 0
+        ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(i.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(i.tax2))
+        : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(i.tax)));
+    return `<div>
+    <div class="r-center"><b style="font-size:15px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    ${sep}
+    <div class="r-center"><b>${i.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(i.number)}</b><br>${dt(i.created_at)}</div>
+    <div>Client : ${esc(i.customer_name || 'Walk-in')}</div>
+    ${i.ticket_number ? `<div>Ticket : ${esc(i.ticket_number)}</div>` : ''}
+    ${sep}
+    ${i.lines.map((l) => `<div>${esc(l.description)}</div>${row(`${l.qty} x ${money(l.unit_price)}`, money(l.qty * l.unit_price))}`).join('')}
+    ${sep}
+    ${row('Sous-total', money(i.subtotal))}
+    ${i.discount ? row('Rabais', '−' + money(i.discount)) : ''}
+    ${taxRows}
+    <div class="r-row"><b>Total</b><b>${money(i.total)}</b></div>
+    ${row('Payé', money(i.paid))}
+    ${i.balance > 0 ? row('Solde', money(i.balance)) : ''}
+    ${i.payments.length ? `<div>Modes : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
+    ${sep}
+    <div class="r-center">Merci de votre visite !</div>
+    ${S.terms ? `<div class="r-center" style="font-size:10px">${esc(S.terms)}</div>` : ''}
+    </div>`;
+  };
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
+  $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
   if ($('#pay')) $('#pay').onclick = () => {
     const m = modal(`<h2>Take payment</h2><form id="pf">${field('Amount', inp('amount', i.balance, 'type="number" step="0.01" required autofocus'))}${field('Method', sel('method', [['cash', 'Cash'], ['card', 'Card'], ['transfer', 'Bank transfer'], ['store_credit', 'Store credit'], ['other', 'Other']], 'cash'))}${field('Reference', inp('reference'))}<button class="btn primary">Record payment</button></form>`);

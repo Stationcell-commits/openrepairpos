@@ -131,6 +131,10 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
   #print-area, #print-area * { visibility: visible; }
   #print-area { display: block; position: absolute; inset: 0; padding: 0; color: #000; background: #fff; font-size: 12px; }
   #print-area.label { width: 62mm; }
+  #print-area.receipt { width: 80mm; box-sizing: border-box; padding: 2mm; font-family: monospace; font-size: 12px; }
+  #print-area.receipt .r-center { text-align: center; }
+  #print-area.receipt .r-row { display: flex; justify-content: space-between; gap: 8px; }
+  #print-area.receipt .r-sep { border-top: 1px dashed #000; margin: 6px 0; }
 }
 .doc { max-width: 720px; margin: 0 auto; }
 .doc table td, .doc table th { border-bottom: 1px solid #ccc; color: #000; }
