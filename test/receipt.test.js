@@ -87,6 +87,7 @@ function loadBuilders() {
     extractLine('const dt = '),
     extractLine('const d = '),
     extractLine('const LOGO_SRC = '),
+    extractLine('const QR_SRC = '),
     extractFunction('invoiceReceiptHTML'),
     extractFunction('ticketReceiptHTML'),
     'return { esc, money, dt, d, invoiceReceiptHTML, ticketReceiptHTML };',
@@ -120,6 +121,9 @@ test('80mm invoice receipt shows the right totals (taxes added)', () => {
   assert.ok(html.includes('data:image/png;base64,'), 'receipt must embed the shop logo so it prints without loading a file');
   assert.ok(html.includes('class="r-logo"'), 'logo must carry the receipt logo class');
   assert.ok(html.includes('VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES'), 'receipt must show the shop tagline under the logo');
+  assert.ok(html.includes('class="r-stars"'), 'receipt must show the review stars');
+  assert.ok(html.includes('class="r-qr"'), 'receipt must show the Google review QR code');
+  assert.ok(html.includes('Scannez pour laisser un avis'), 'receipt must invite customers to scan the review QR code');
 });
 
 test('80mm invoice receipt with taxes included extracts them', () => {
