@@ -139,7 +139,7 @@ function buildServer(actor) {
     {}, READ, () => {
       const s = S.getSettings();
       const d = S.dashboard();
-      return { store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours, currency: s.currency, tax_rate: s.tax_rate }, statuses: s.ticket_statuses, repair_types: s.repair_types, custom_ticket_fields: s.ticket_custom_fields, team: require('./auth').listUsers().filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, role: u.role })), today: { open_tickets: d.open_tickets, overdue: d.overdue, ready_for_pickup: d.ready_for_pickup, revenue: d.today_revenue, appointments: d.today_appointments.length, low_stock_items: d.low_stock.length } };
+      return { store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours, currency: s.currency, tax_rate: s.tax_rate, tax_rate_2: s.tax_rate_2, tax_label: s.tax_label, tax_label_2: s.tax_label_2 }, statuses: s.ticket_statuses, repair_types: s.repair_types, custom_ticket_fields: s.ticket_custom_fields, team: require('./auth').listUsers().filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, role: u.role })), today: { open_tickets: d.open_tickets, overdue: d.overdue, ready_for_pickup: d.ready_for_pickup, revenue: d.today_revenue, appointments: d.today_appointments.length, low_stock_items: d.low_stock.length } };
     });
 
   return server;

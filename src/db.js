@@ -118,6 +118,13 @@ const MIGRATIONS = [
   UPDATE invoice_lines SET from_ticket = 1 WHERE invoice_id IN (SELECT id FROM invoices WHERE ticket_id IS NOT NULL) AND description LIKE '%(' || (SELECT number FROM tickets WHERE tickets.id = (SELECT ticket_id FROM invoices WHERE invoices.id = invoice_lines.invoice_id)) || ')';
   UPDATE payments SET deposit_id = (SELECT d.id FROM ticket_deposits d WHERE d.invoice_id = payments.invoice_id AND d.amount = payments.amount AND d.method = payments.method LIMIT 1) WHERE reference LIKE 'Deposit%';
   `,
+  // Two tax rates per sale (e.g. TPS + TVQ): split the single tax column into tax1/tax2.
+  // Existing invoices keep their tax in tax1; tax stays the sum so reports keep working.
+  `
+  ALTER TABLE invoices ADD COLUMN tax1 REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN tax2 REAL NOT NULL DEFAULT 0;
+  UPDATE invoices SET tax1 = tax;
+  `,
 ];
 
 function migrate() {

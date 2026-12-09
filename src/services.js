@@ -85,7 +85,10 @@ const DEFAULT_SETTINGS = {
   store_hours: 'Mon–Sat 10:00–19:00',
   currency: 'USD',
   timezone: 'America/Chicago',
-  tax_rate: 8.25,
+  tax_rate: 5,          // first sales tax (e.g. TPS/GST)
+  tax_rate_2: 9.975,    // second sales tax (e.g. TVQ/PST); 0 to disable
+  tax_label: 'TPS',
+  tax_label_2: 'TVQ',
   ticket_prefix: 'T-',
   invoice_prefix: 'INV-',
   po_prefix: 'PO-',
@@ -151,7 +154,8 @@ function updateSettings(patch) {
     if (bad.length && k in patch) throw new AppError(`${k} contains unknown statuses: ${bad.join(', ')}`);
     if (bad.length) patch[k] = cur[k].filter((x) => statuses.includes(x));
   }
-  for (const k of ['tax_rate', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${k} cannot be negative`); }
+  for (const k of ['tax_rate', 'tax_rate_2', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${k} cannot be negative`); }
+  for (const k of ['tax_label', 'tax_label_2']) if (k in patch) patch[k] = String(patch[k] ?? '').trim() || (k === 'tax_label' ? 'Tax' : 'Tax 2');
   if ('timezone' in patch) { try { new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone }); } catch { throw new AppError('Unknown time zone'); } }
   if ('currency' in patch) { patch.currency = String(patch.currency).trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(patch.currency)) throw new AppError('Currency must be a 3-letter code like USD'); }
   if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('Public URL must start with https://');
@@ -573,13 +577,17 @@ function publicTicket(code) {
 }
 
 // ---------------------------------------------------------------- invoices / POS
-function calcTotals(lines, discount, taxRate) {
+// Two sales taxes (e.g. TPS + TVQ), both on the same taxable base after the discount
+// is spread across it. tax stays the sum so reports and old invoices keep working.
+function calcTotals(lines, discount, taxRate, taxRate2 = 0) {
   const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
   const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const d = Math.min(Math.max(0, money(discount)), subtotal);
   const taxable = Math.max(0, taxableBase - (subtotal ? d * (taxableBase / subtotal) : 0));
-  const tax = money(taxable * (taxRate / 100));
-  return { subtotal, discount: d, tax, total: money(subtotal - d + tax) };
+  const tax1 = money(taxable * (taxRate / 100));
+  const tax2 = money(taxable * (taxRate2 / 100));
+  const tax = money(tax1 + tax2);
+  return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d + tax) };
 }
 function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
   const s = getSettings();
@@ -610,10 +618,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
-    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0);
+    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0);
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null);
+    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, totals.total, notes, actor?.id || null);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
@@ -874,12 +882,13 @@ function report({ from, to } = {}) {
   const day = localDay;
   const inv = `status <> 'void' AND ${day('created_at')} BETWEEN ? AND ?`;
   const sales = get(`SELECT COUNT(*) AS invoices, COALESCE(SUM(total),0) AS revenue, COALESCE(SUM(tax),0) AS tax,
+                            COALESCE(SUM(tax1),0) AS tax1, COALESCE(SUM(tax2),0) AS tax2,
                             COALESCE(SUM(MAX(total - paid, 0)),0) AS outstanding FROM invoices WHERE ${inv}`, f, t);
   const cogs = get(`SELECT COALESCE(SUM(l.qty * l.unit_cost),0) AS cogs FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
                     WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
   return {
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
+    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), tax1: money(sales.tax1), tax2: money(sales.tax2), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
     daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
     payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
         SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
