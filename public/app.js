@@ -703,7 +703,7 @@ async function pageInvoice(el, id) {
     ${i.payments.length ? `<div>Modes : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
     ${sep}
     <div class="r-center">Merci de votre visite !</div>
-    ${S.terms ? `<div class="r-center" style="font-size:10px">${esc(S.terms)}</div>` : ''}
+    <div class="r-terms">Échangeable sous 7 jours avec reçu et emballage d'origine. Vente ferme et non remboursable.</div>
     </div>`;
   };
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
