@@ -144,6 +144,23 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal(old.total, 40.24);
   });
 
+  await t.test('POS sale line description can name the phone model', async () => {
+    // the model typed at sale time (e.g. iPhone 18 Pro Max) is stored on the invoice line
+    const item = (await call('POST', '/api/items', { name: 'Tempered glass écran', category: 'Tempered glass', price: 15, taxable: 1 })).body;
+    const inv = (await call('POST', '/api/invoices', { lines: [
+      { item_id: item.id, description: 'Tempered glass écran — iPhone 18 Pro Max', qty: 1, unit_price: 15, taxable: 1 },
+    ] })).body;
+    const again = (await call('GET', `/api/invoices/${inv.id}`)).body;
+    assert.equal(again.lines[0].description, 'Tempered glass écran — iPhone 18 Pro Max');
+    assert.equal(again.total, 17.25);
+    // without a description, the line falls back to the item name
+    const inv2 = (await call('POST', '/api/invoices', { lines: [
+      { item_id: item.id, qty: 1, unit_price: 15, taxable: 1 },
+    ] })).body;
+    const again2 = (await call('GET', `/api/invoices/${inv2.id}`)).body;
+    assert.equal(again2.lines[0].description, 'Tempered glass écran');
+  });
+
   await t.test('POS sections setting round-trips and matches categories ignoring case and accents', async () => {
     // defaults come from the code when the key is absent from the database
     assert.deepEqual((await call('GET', '/api/settings')).body.pos_sections, ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation']);
