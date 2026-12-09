@@ -78,6 +78,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 ### Point of sale and invoices
 - Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Section buttons filter products by category (editable list in Settings → Store); matching ignores case and accents.
 - Edit quantity and price, discount, sales taxes (two shop-wide rates, e.g. TPS + TVQ, with per-item taxable/non-taxable).
+- **Taxes incluses (per sale):** a "Taxes incluses" checkbox in Point of Sale, off by default. When on for a sale, the line prices already include both taxes: the taxes are extracted from the price (base = price ÷ (1 + rate 1 + rate 2)), the total is exactly the sum of the prices, and the invoice/receipt shows "dont TPS … incluse" / "dont TVQ … incluse". The choice is stored on the invoice, so reprints and reports keep it; older invoices stay taxes-added.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
