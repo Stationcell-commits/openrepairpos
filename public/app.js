@@ -80,6 +80,15 @@ function printHTML(html, cls = '') {
   let p = document.getElementById('print-area');
   if (!p) { p = document.createElement('div'); p.id = 'print-area'; document.body.appendChild(p); }
   p.className = cls; p.innerHTML = html;
+  // Thermal printers need the page itself to be roll-sized: without an
+  // @page size the browser lays out a full Letter page and the driver
+  // shrinks it onto the roll, so the text comes out tiny.
+  const sizes = { receipt: '72mm auto', label: '62mm auto' };
+  let ps = document.getElementById('print-page-size');
+  if (sizes[cls]) {
+    if (!ps) { ps = document.createElement('style'); ps.id = 'print-page-size'; document.head.appendChild(ps); }
+    ps.textContent = `@media print { @page { size: ${sizes[cls]}; margin: 0; } }`;
+  } else if (ps) { ps.remove(); }
   setTimeout(() => window.print(), 50);
 }
 
@@ -686,7 +695,7 @@ async function pageInvoice(el, id) {
         ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(i.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(i.tax2))
         : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(i.tax)));
     return `<div>
-    <div class="r-center"><b style="font-size:15px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    <div class="r-center"><b style="font-size:16px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
     <div class="r-center"><b>${i.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(i.number)}</b><br>${dt(i.created_at)}</div>
     <div>Client : ${esc(i.customer_name || 'Walk-in')}</div>
