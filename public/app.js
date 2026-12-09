@@ -89,7 +89,15 @@ function printHTML(html, cls = '') {
     if (!ps) { ps = document.createElement('style'); ps.id = 'print-page-size'; document.head.appendChild(ps); }
     ps.textContent = `@media print { @page { size: ${sizes[cls]}; margin: 0; } }`;
   } else if (ps) { ps.remove(); }
-  setTimeout(() => window.print(), 50);
+  // Wait for any images (e.g. the receipt logo) to load so they are not
+  // blank in the printout, then print. Fall back after 2s.
+  const imgs = [...p.querySelectorAll('img')].filter((im) => !im.complete);
+  const go = () => setTimeout(() => window.print(), 50);
+  if (!imgs.length) return go();
+  let done = false;
+  const finish = () => { if (!done) { done = true; go(); } };
+  imgs.forEach((im) => { im.addEventListener('load', finish); im.addEventListener('error', finish); });
+  setTimeout(finish, 2000);
 }
 
 // ------------------------------------------------------------------ boot & auth
@@ -425,7 +433,7 @@ function invoiceReceiptHTML(inv, S) {
       ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(inv.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(inv.tax2))
       : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(inv.tax)));
   return `<div>
-    <div class="r-center"><b style="font-size:24px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    <div class="r-center"><img src="/logo.png" class="r-logo" alt="StationCell"><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
     <div class="r-center"><b style="font-size:16px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
     <div>Client : ${esc(inv.customer_name || 'Walk-in')}</div>
@@ -449,7 +457,7 @@ function ticketReceiptHTML(t, S, trackUrl) {
   const sep = '<div class="r-sep"></div>';
   const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
   return `<div>
-    <div class="r-center"><b style="font-size:24px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    <div class="r-center"><img src="/logo.png" class="r-logo" alt="StationCell"><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
     <div class="r-center"><b style="font-size:16px">Reçu de réparation ${esc(t.number)}</b><br>${dt(t.created_at)}</div>
     <div>Client : ${esc(t.customer_name)} ${esc(t.customer_phone)}</div>

@@ -136,6 +136,7 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
   #print-area.receipt .r-row { display: flex; justify-content: space-between; gap: 8px; }
   #print-area.receipt .r-sep { border-top: 1px dashed #000; margin: 6px 0; }
   #print-area.receipt .r-terms { font-size: 12px; text-align: left; }
+  #print-area.receipt .r-logo { width: 64mm; display: block; margin: 0 auto; }
 }
 .doc { max-width: 720px; margin: 0 auto; }
 .doc table td, .doc table th { border-bottom: 1px solid #ccc; color: #000; }
