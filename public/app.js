@@ -561,7 +561,7 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0; let section = '';
+  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false;
   const items = await GET('/items');
   const sections = S.pos_sections || [];
   // Section buttons match item categories ignoring case, accents and extra spaces.
@@ -584,14 +584,31 @@ async function pagePOS(el) {
     const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
     const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
     const disc = Math.min(discount, sub); const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
+    if (taxInclusive) {
+      // Prices already include the taxes: pull them out of the taxable part.
+      // The second tax absorbs the rounding so base + tax1 + tax2 = price.
+      const base = Math.round(taxable / (1 + S.tax_rate / 100 + (S.tax_rate_2 || 0) / 100) * 100) / 100;
+      const tax1 = Math.round(base * (S.tax_rate / 100) * 100) / 100;
+      const tax2 = (S.tax_rate_2 || 0) > 0 ? Math.round((taxable - base - tax1) * 100) / 100 : 0;
+      const tax = Math.round((tax1 + tax2) * 100) / 100;
+      return { sub, disc, tax, tax1, tax2, total: Math.round((sub - disc) * 100) / 100 };
+    }
     const tax1 = Math.round(taxable * (S.tax_rate / 100) * 100) / 100;
     const tax2 = Math.round(taxable * ((S.tax_rate_2 || 0) / 100) * 100) / 100;
     const tax = Math.round((tax1 + tax2) * 100) / 100;
     return { sub, disc, tax, tax1, tax2, total: Math.round((sub - disc + tax) * 100) / 100 };
   };
-  const taxRows = (t) => ((S.tax_rate_2 || 0) > 0
-    ? `<tr><td>${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax1)}</td></tr><tr><td>${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)}%)</td><td class="right">${money(t.tax2)}</td></tr>`
-    : `<tr><td>${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax)}</td></tr>`);
+  const taxRows = (t) => {
+    if (taxInclusive) {
+      const row = (label, rate, amt) => `<tr><td>dont ${esc(label)} (${esc(rate)} %) incluse</td><td class="right">${money(amt)}</td></tr>`;
+      return (S.tax_rate_2 || 0) > 0
+        ? row(S.tax_label || 'Tax 1', S.tax_rate, t.tax1) + row(S.tax_label_2 || 'Tax 2', S.tax_rate_2, t.tax2)
+        : row(S.tax_label || 'Tax', S.tax_rate, t.tax);
+    }
+    return ((S.tax_rate_2 || 0) > 0
+      ? `<tr><td>${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax1)}</td></tr><tr><td>${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)}%)</td><td class="right">${money(t.tax2)}</td></tr>`
+      : `<tr><td>${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax)}</td></tr>`);
+  };
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
@@ -602,6 +619,7 @@ async function pagePOS(el) {
   const draw = () => {
     $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td>${esc(l.description)}</td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Quantity"></td><td style="width:96px"><input type="number" min="0" step="0.01" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Price"></td><td><button class="btn sm danger" data-x="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Discount</label><input type="number" min="0" step="0.01" id="disc" value="${discount || ''}" style="width:110px"></div>
+      <div class="row" style="margin-top:8px"><label class="check" style="margin:0"><input type="checkbox" id="taxincl" ${taxInclusive ? 'checked' : ''}> Taxes incluses</label></div>
       <table class="totals" id="tot" style="margin-top:8px"></table>
       <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${mth[0].toUpperCase() + mth.slice(1)}</button>`).join('')}<button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
       : '<div class="muted">Cart is empty. Tap a product or scan a barcode.</div>';
@@ -610,7 +628,8 @@ async function pagePOS(el) {
     $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, Number(x.value) || 0); drawTotals(); }));
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
     if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
-    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; draw(); };
+    if ($('#taxincl')) $('#taxincl').onchange = (e) => { taxInclusive = e.target.checked; drawTotals(); };
+    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; draw(); };
     $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
       const lines = cart.filter((l) => l.qty > 0);
       if (!lines.length) throw new Error('Cart is empty');
@@ -618,7 +637,7 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, payments: method ? [{ method, reference }] : [] });
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
     })));
   };
@@ -644,10 +663,15 @@ async function pageInvoices(el) {
 }
 async function pageInvoice(el, id) {
   const i = await GET('/invoices/' + id);
+  // On a tax-inclusive sale the taxes are inside the prices: show them as "dont … incluse".
+  const taxLbl = (l) => i.tax_inclusive ? `dont ${l} incluse` : l;
+  const taxBlock = (i.tax2 || 0) > 0
+    ? `<tr><td>${esc(taxLbl(S.tax_label || 'Tax 1'))}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(taxLbl(S.tax_label_2 || 'Tax 2'))}</td><td class="right">${money(i.tax2)}</td></tr>`
+    : `<tr><td>${esc(i.tax_inclusive ? taxLbl(S.tax_label || 'Tax') : 'Tax')}</td><td class="right">${money(i.tax)}</td></tr>`;
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
     <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(i.warranty_days)} days` : ''}</p>
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${(i.tax2 || 0) > 0 ? `<tr><td>${esc(S.tax_label || 'Tax 1')}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(S.tax_label_2 || 'Tax 2')}</td><td class="right">${money(i.tax2)}</td></tr>` : `<tr><td>Tax</td><td class="right">${money(i.tax)}</td></tr>`}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
