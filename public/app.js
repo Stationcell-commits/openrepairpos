@@ -83,7 +83,7 @@ function printHTML(html, cls = '') {
   // Thermal printers need the page itself to be roll-sized: without an
   // @page size the browser lays out a full Letter page and the driver
   // shrinks it onto the roll, so the text comes out tiny.
-  const sizes = { receipt: '72mm auto', label: '62mm auto' };
+  const sizes = { receipt: '80mm auto', label: '62mm auto' };
   let ps = document.getElementById('print-page-size');
   if (sizes[cls]) {
     if (!ps) { ps = document.createElement('style'); ps.id = 'print-page-size'; document.head.appendChild(ps); }
@@ -332,7 +332,7 @@ async function pageTicket(el, id) {
   const trackUrl = `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/track/${t.tracking_code}`;
   const chk = (obj) => Object.keys(obj).length ? Object.entries(obj).map(([k, v]) => `<span class="pill ${v ? 'ok' : 'bad'}">${v ? '✓' : '✗'} ${esc(k)}</span>`).join(' ') : '<span class="muted">Not recorded</span>';
   el.innerHTML = pageTop(`Ticket <span class="mono">${esc(t.number)}</span> ${statusPill(t.status)}`, `
-      <button class="btn" id="plabel">Print label</button><button class="btn" id="preceipt">Print receipt</button>
+      <button class="btn" id="plabel">Print label</button><button class="btn" id="preceipt">Print receipt</button><button class="btn" id="receipt80">Print 80mm receipt</button>
       ${t.invoice_id ? `<a class="btn primary" href="#/invoices/${t.invoice_id}">View invoice</a>` : `<button class="btn primary" id="inv">Create invoice</button>`}`) + `
   <div class="split"><div class="grid">
     <div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div>
@@ -407,6 +407,64 @@ async function pageTicket(el, id) {
     <p><b>Customer:</b> ${esc(t.customer_name)} · ${esc(t.customer_phone)}<br><b>Device:</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problem:</b> ${esc(t.issue)}<br><b>Estimate:</b> ${money(t.estimate)} · <b>Due:</b> ${d(t.due_date)}${t.deposit_total ? ` · <b>Deposit paid:</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
     <p><b>Track your repair:</b> ${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p>
     ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Signature: ______________________</p>'}</div>`);
+  $('#receipt80').onclick = () => printHTML(ticketReceiptHTML(t, S, trackUrl), 'receipt');
+}
+// --- 80mm thermal receipt builders (pure: only esc/money/dt/d) ---
+// Shared by the invoice and ticket pages; tested in test/receipt.test.js
+// by rendering them with sample data. The receipt is narrow and stacked:
+// each line shows the description, then "qty × price" and the amount on
+// the next row, with dashed separators. No wide tables.
+function invoiceReceiptHTML(inv, S) {
+  const sep = '<div class="r-sep"></div>';
+  const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
+  const taxRows = inv.tax_inclusive
+    ? ((inv.tax2 || 0) > 0
+      ? row(`dont ${esc(S.tax_label || 'Tax 1')} incluse`, money(inv.tax1)) + row(`dont ${esc(S.tax_label_2 || 'Tax 2')} incluse`, money(inv.tax2))
+      : row(`dont ${esc(S.tax_label || 'Tax')} incluse`, money(inv.tax)))
+    : ((inv.tax2 || 0) > 0
+      ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(inv.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(inv.tax2))
+      : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(inv.tax)));
+  return `<div>
+    <div class="r-center"><b style="font-size:17px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    ${sep}
+    <div class="r-center"><b style="font-size:16px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
+    <div>Client : ${esc(inv.customer_name || 'Walk-in')}</div>
+    ${inv.ticket_number ? `<div>Ticket : ${esc(inv.ticket_number)}</div>` : ''}
+    ${sep}
+    ${inv.lines.map((l) => `<div>${esc(l.description)}</div>${row(`${l.qty} x ${money(l.unit_price)}`, money(l.qty * l.unit_price))}`).join('')}
+    ${sep}
+    ${row('Sous-total', money(inv.subtotal))}
+    ${inv.discount ? row('Rabais', '−' + money(inv.discount)) : ''}
+    ${taxRows}
+    <div class="r-row" style="font-size:16px"><b>Total</b><b>${money(inv.total)}</b></div>
+    ${row('Payé', money(inv.paid))}
+    ${inv.balance > 0 ? row('Solde', money(inv.balance)) : ''}
+    ${inv.payments.length ? `<div>Modes : ${inv.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
+    ${sep}
+    <div class="r-center">Merci de votre visite !</div>
+    ${S.terms ? `<div class="r-terms">${esc(S.terms)}</div>` : ''}
+    </div>`;
+}
+function ticketReceiptHTML(t, S, trackUrl) {
+  const sep = '<div class="r-sep"></div>';
+  const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
+  return `<div>
+    <div class="r-center"><b style="font-size:17px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+    ${sep}
+    <div class="r-center"><b style="font-size:16px">Reçu de réparation ${esc(t.number)}</b><br>${dt(t.created_at)}</div>
+    <div>Client : ${esc(t.customer_name)} ${esc(t.customer_phone)}</div>
+    <div>Appareil : ${esc([t.brand, t.model].join(' ').trim() || t.device_type)}${t.serial ? ` · ${esc(t.serial)}` : ''}</div>
+    <div>Problème : ${esc(t.issue)}</div>
+    ${sep}
+    ${row('Estimation', money(t.estimate))}
+    ${t.deposit_total ? row('Acompte payé', money(t.deposit_total)) : ''}
+    ${row('Échéance', d(t.due_date))}
+    ${Object.entries(t.custom || {}).map(([k, v]) => row(esc(k), esc(v))).join('')}
+    ${sep}
+    <div>Suivi : ${esc(trackUrl)}</div>
+    ${S.terms ? `<div class="r-terms">${esc(S.terms)}</div>` : ''}
+    <div class="r-center">Signature : ______________________</div>
+    </div>`;
 }
 function docHead(title, number, date) {
   return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
@@ -683,39 +741,8 @@ async function pageInvoice(el, id) {
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
-  // Compact 80mm thermal receipt for a POS printer: same sale, narrow layout.
-  const receiptDoc = () => {
-    const sep = '<div class="r-sep"></div>';
-    const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
-    const taxRows = i.tax_inclusive
-      ? ((i.tax2 || 0) > 0
-        ? row(`dont ${esc(S.tax_label || 'Tax 1')} incluse`, money(i.tax1)) + row(`dont ${esc(S.tax_label_2 || 'Tax 2')} incluse`, money(i.tax2))
-        : row(`dont ${esc(S.tax_label || 'Tax')} incluse`, money(i.tax)))
-      : ((i.tax2 || 0) > 0
-        ? row(`${esc(S.tax_label || 'Tax 1')} (${esc(S.tax_rate)} %)`, money(i.tax1)) + row(`${esc(S.tax_label_2 || 'Tax 2')} (${esc(S.tax_rate_2)} %)`, money(i.tax2))
-        : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(i.tax)));
-    return `<div>
-    <div class="r-center"><b style="font-size:16px">${esc(S.store_name)}</b><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
-    ${sep}
-    <div class="r-center"><b>${i.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(i.number)}</b><br>${dt(i.created_at)}</div>
-    <div>Client : ${esc(i.customer_name || 'Walk-in')}</div>
-    ${i.ticket_number ? `<div>Ticket : ${esc(i.ticket_number)}</div>` : ''}
-    ${sep}
-    ${i.lines.map((l) => `<div>${esc(l.description)}</div>${row(`${l.qty} x ${money(l.unit_price)}`, money(l.qty * l.unit_price))}`).join('')}
-    ${sep}
-    ${row('Sous-total', money(i.subtotal))}
-    ${i.discount ? row('Rabais', '−' + money(i.discount)) : ''}
-    ${taxRows}
-    <div class="r-row"><b>Total</b><b>${money(i.total)}</b></div>
-    ${row('Payé', money(i.paid))}
-    ${i.balance > 0 ? row('Solde', money(i.balance)) : ''}
-    ${i.payments.length ? `<div>Modes : ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
-    ${sep}
-    <div class="r-center">Merci de votre visite !</div>
-    ${S.terms ? `<div class="r-terms">${esc(S.terms)}</div>` : ''}
-    </div>`;
-  };
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const receiptDoc = () => invoiceReceiptHTML(i, S);
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
