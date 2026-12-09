@@ -77,7 +77,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ### Point of sale and invoices
 - Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
-- Edit quantity and price, discount, sales tax (one shop-wide rate, with per-item taxable/non-taxable).
+- Edit quantity and price, discount, sales taxes (two shop-wide rates, e.g. TPS + TVQ, with per-item taxable/non-taxable).
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
@@ -164,7 +164,6 @@ Don't claim these as available. Public wording: **"We're working on it."** Never
 - AI phone receptionist.
 - Offline mode, native mobile apps.
 - Automatic updates for Cloudflare installs.
-- Multiple tax rates per sale.
 
 ## Roadmap (planned, not promised)
 
