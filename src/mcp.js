@@ -119,6 +119,7 @@ function buildServer(actor) {
   // ---- invoices
   tool('create_invoice', 'Create invoice', 'Invoice a ticket (ticket_id) and/or ad-hoc lines. Ask the user before calling.',
     { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0),
+      tax_inclusive: z.boolean().default(false).describe('Line prices already include the sales taxes (TPS/TVQ): extract them instead of adding them'),
       lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional() })).default([]) },
     WRITE, (a) => S.createInvoice(a, actor));
   tool('get_invoice', 'Get invoice', 'Invoice with lines, payments and balance. Accepts id or number.',

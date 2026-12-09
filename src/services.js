@@ -585,17 +585,28 @@ function publicTicket(code) {
 // ---------------------------------------------------------------- invoices / POS
 // Two sales taxes (e.g. TPS + TVQ), both on the same taxable base after the discount
 // is spread across it. tax stays the sum so reports and old invoices keep working.
-function calcTotals(lines, discount, taxRate, taxRate2 = 0) {
+// When taxInclusive, the line prices already include both taxes: they are extracted
+// from the taxable part instead of added, so the total is the sum of the prices.
+function calcTotals(lines, discount, taxRate, taxRate2 = 0, taxInclusive = false) {
   const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
   const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const d = Math.min(Math.max(0, money(discount)), subtotal);
   const taxable = Math.max(0, taxableBase - (subtotal ? d * (taxableBase / subtotal) : 0));
+  if (taxInclusive) {
+    // Base = price / (1 + rate1 + rate2). The second tax absorbs the rounding
+    // so base + tax1 + tax2 adds up to the price exactly.
+    const base = money(taxable / (1 + taxRate / 100 + taxRate2 / 100));
+    const tax1 = money(base * (taxRate / 100));
+    const tax2 = taxRate2 > 0 ? money(taxable - base - tax1) : 0;
+    const tax = money(tax1 + tax2);
+    return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d), tax_inclusive: true };
+  }
   const tax1 = money(taxable * (taxRate / 100));
   const tax2 = money(taxable * (taxRate2 / 100));
   const tax = money(tax1 + tax2);
-  return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d + tax) };
+  return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d + tax), tax_inclusive: false };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, tax_inclusive = false, notes = '', payments = [] }, actor) {
   const s = getSettings();
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines must be a list');
@@ -624,10 +635,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
-    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0);
+    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, totals.total, notes, actor?.id || null);
+    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
@@ -917,7 +928,8 @@ function report({ from, to } = {}) {
 }
 
 // Revenue/cost per invoiced repair. Revenue is before tax, after discount.
-const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount AS revenue,
+// On a tax-inclusive invoice the subtotal already holds the tax, so take it out.
+const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount - CASE WHEN i.tax_inclusive THEN i.tax ELSE 0 END AS revenue,
        (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) AS cost
   FROM invoices i JOIN tickets t ON t.id = i.ticket_id
   WHERE i.status <> 'void' AND ${localDay('i.created_at')} BETWEEN ? AND ?`;
