@@ -84,7 +84,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.
 - Print or save as PDF through the browser.
-- **POS receipt printing:** on an invoice, "Print receipt" prints a compact thermal receipt for an 80mm roll (72mm printable width, store header, lines with phone models, taxes, total, payments, short exchange policy) instead of the A4 invoice. The print page size is set to the roll automatically, so the printer does not shrink a full page onto the roll. Choose the receipt printer in the browser print dialog.
+- **POS receipt printing:** on an invoice, "Print receipt" prints a compact thermal receipt for an 80mm roll (72mm printable width, store header, lines with phone models, taxes, total, payments, full store terms) instead of the A4 invoice. The print page size is set to the roll automatically, so the printer does not shrink a full page onto the roll. Choose the receipt printer in the browser print dialog.
 - Void an invoice: retail stock returns, store credit is refunded, deposits go back to the ticket. Cash/card refunds are flagged for the shop to handle.
 
 ### Customers
