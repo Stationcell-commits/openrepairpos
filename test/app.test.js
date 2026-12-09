@@ -68,6 +68,39 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('POST', `/api/tickets/${tk.id}/invoice`)).status, 400);
   });
 
+  await t.test('two tax rates split on the invoice', async () => {
+    // defaults: TPS 5% + TVQ 9.975%, both on the taxable base
+    const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Screen', unit_price: 100, taxable: 1 }] })).body;
+    assert.equal(inv.subtotal, 100);
+    assert.equal(inv.tax1, 5);
+    assert.equal(inv.tax2, 9.98);
+    assert.equal(inv.tax, 14.98);
+    assert.equal(inv.total, 114.98);
+    // non-taxable line → no tax at all
+    const free = (await call('POST', '/api/invoices', { lines: [{ description: 'Gift', unit_price: 50, taxable: 0 }] })).body;
+    assert.equal(free.tax1, 0);
+    assert.equal(free.tax2, 0);
+    assert.equal(free.total, 50);
+    // discount is spread over the taxable base for both taxes
+    const disc = (await call('POST', '/api/invoices', { lines: [{ description: 'Screen', unit_price: 100, taxable: 1 }], discount: 10 })).body;
+    assert.equal(disc.tax1, 4.5);
+    assert.equal(disc.tax2, 8.98);
+    assert.equal(disc.total, 103.48);
+    // reports split the two taxes (tax stays the sum)
+    const rep = (await call('GET', '/api/reports')).body;
+    assert.equal(typeof rep.sales.tax1, 'number');
+    assert.equal(typeof rep.sales.tax2, 'number');
+    assert.ok(Math.abs((rep.sales.tax1 + rep.sales.tax2) - rep.sales.tax) < 0.01);
+    // second rate is validated and can be turned off
+    assert.equal((await call('PUT', '/api/settings', { tax_rate_2: -1 })).status, 400);
+    await call('PUT', '/api/settings', { tax_rate_2: 0 });
+    const off = (await call('POST', '/api/invoices', { lines: [{ description: 'Screen', unit_price: 100, taxable: 1 }] })).body;
+    assert.equal(off.tax1, 5);
+    assert.equal(off.tax2, 0);
+    assert.equal(off.total, 105);
+    await call('PUT', '/api/settings', { tax_rate_2: 9.975 });
+  });
+
   await t.test('retail sale deducts stock, void returns it', async () => {
     const inv = (await call('POST', '/api/invoices', { lines: [{ item_id: part.id, qty: 1 }] })).body;
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 1);
