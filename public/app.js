@@ -479,11 +479,11 @@ function editItem(i, done) {
   const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><div class="grid g2">
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
-    ${field('Category', inp('category', i?.category))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
+    ${field('Category', inp('category', i?.category, 'list="cats"'))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
     ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
     ${i ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
-    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><button class="btn primary">Save</button></form>`);
+    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="cats">${(S.pos_sections || []).map((x) => `<option value="${esc(x)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
   $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 const importItems = (reload) => () => {
@@ -561,15 +561,22 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0;
+  const cart = []; let customer = null; let discount = 0; let section = '';
   const items = await GET('/items');
+  const sections = S.pos_sections || [];
+  // Section buttons match item categories ignoring case, accents and extra spaces.
+  const normSec = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="secs" style="margin-top:10px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
+  const drawSecs = () => {
+    $('#secs').innerHTML = [''].concat(sections).map((s) => `<button class="btn sm${section === s ? ' primary' : ''}" data-sec="${esc(s)}">${s === '' ? 'All' : esc(s)}</button>`).join('');
+    $$('#secs [data-sec]', el).forEach((b) => (b.onclick = () => { section = b.dataset.sec; drawSecs(); tiles(); }));
+  };
   const tiles = () => {
     const q = $('#q').value.toLowerCase();
-    const list = items.filter((i) => !q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)).slice(0, 60);
-    $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || '<div class="muted">No match</div>';
+    const list = items.filter((i) => (!section || normSec(i.category) === normSec(section)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q))).slice(0, 60);
+    $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || (section ? '<div class="muted">No items in this section</div>' : '<div class="muted">No match</div>');
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
   const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: i.price, taxable: i.taxable }); draw(); };
@@ -621,7 +628,7 @@ async function pagePOS(el) {
   };
   $('#q').oninput = tiles;
   $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
-  showCust(null); tiles(); draw();
+  showCust(null); drawSecs(); tiles(); draw();
 }
 
 // ------------------------------------------------------------------ invoices
@@ -752,8 +759,9 @@ async function pageSettings(el, tab = 'store') {
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Saved'); });
   if (tab === 'store') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Store name', inp('store_name', S.store_name))}${field('Phone', inp('store_phone', S.store_phone))}${field('Email', inp('store_email', S.store_email))}${field('Address', inp('store_address', S.store_address))}${field('Hours', inp('store_hours', S.store_hours))}${field('Currency (ISO code)', inp('currency', S.currency))}${field('Tax 1 %', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Tax 1 label', inp('tax_label', S.tax_label || 'Tax'))}${field('Tax 2 % (0 to disable)', inp('tax_rate_2', S.tax_rate_2 || 0, 'type="number" step="0.001" min="0"'))}${field('Tax 2 label', inp('tax_label_2', S.tax_label_2 || 'Tax 2'))}${field('Time zone (for reports and “today”)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Chicago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('Public URL (for tracking links)', inp('public_url', S.public_url, 'placeholder="https://repairs.myshop.com"'))}</div>
-      ${field('Terms & conditions (shown at signature and on receipts)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}<button class="btn primary">Save</button></form>`;
-    $('#sf').onsubmit = saveForm($('#sf'), ['store_name', 'store_phone', 'store_email', 'store_address', 'store_hours', 'currency', 'tax_rate', 'tax_rate_2', 'tax_label', 'tax_label_2', 'timezone', 'public_url', 'terms']);
+      ${field('Terms & conditions (shown at signature and on receipts)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}
+      ${field('Point-of-sale sections (one per line — shown as buttons above the products)', `<textarea name="pos_sections" rows="5">${esc((S.pos_sections || []).join('\n'))}</textarea>`)}<button class="btn primary">Save</button></form>`;
+    $('#sf').onsubmit = act(async (e) => { const v = form(e.target); const lines = v.pos_sections.split('\n').map((x) => x.trim()).filter(Boolean); S = await PUT('/settings', { store_name: v.store_name, store_phone: v.store_phone, store_email: v.store_email, store_address: v.store_address, store_hours: v.store_hours, currency: v.currency, tax_rate: v.tax_rate, tax_rate_2: v.tax_rate_2, tax_label: v.tax_label, tax_label_2: v.tax_label_2, timezone: v.timezone, public_url: v.public_url, terms: v.terms, pos_sections: lines }); refreshLogo(); toast('Saved'); });
   }
   if (tab === 'tickets') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Ticket prefix', inp('ticket_prefix', S.ticket_prefix))}${field('Invoice prefix', inp('invoice_prefix', S.invoice_prefix))}${field('Default warranty (days)', inp('default_warranty_days', S.default_warranty_days, 'type="number"'))}${field('Diagnostic fee', inp('diagnostic_fee', S.diagnostic_fee, 'type="number" step="0.01"'))}</div>
