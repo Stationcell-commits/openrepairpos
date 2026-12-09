@@ -86,6 +86,7 @@ function loadBuilders() {
     extractLine('const money = '),
     extractLine('const dt = '),
     extractLine('const d = '),
+    extractLine('const LOGO_SRC = '),
     extractFunction('invoiceReceiptHTML'),
     extractFunction('ticketReceiptHTML'),
     'return { esc, money, dt, d, invoiceReceiptHTML, ticketReceiptHTML };',
@@ -116,7 +117,8 @@ test('80mm invoice receipt shows the right totals (taxes added)', () => {
   assert.ok(html.includes(money(1.75)), 'TPS 1,75 must show');
   assert.ok(html.includes(money(3.49)), 'TVQ 3,49 must show');
   assert.ok(html.includes('TPS (5 %)'));
-  assert.ok(html.includes('<img src="/logo.png" class="r-logo" alt="StationCell">'), 'receipt must show the shop logo instead of the store name');
+  assert.ok(html.includes('data:image/png;base64,'), 'receipt must embed the shop logo so it prints without loading a file');
+  assert.ok(html.includes('class="r-logo"'), 'logo must carry the receipt logo class');
 });
 
 test('80mm invoice receipt with taxes included extracts them', () => {
