@@ -101,6 +101,49 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     await call('PUT', '/api/settings', { tax_rate_2: 9.975 });
   });
 
+  await t.test('POS sale can be tax-inclusive: taxes are extracted, total is the price', async () => {
+    // Étui simple 15 $ + Étui premium 20 $ = 35,00 $ tout compris (15 + 20 = 35, pas 30)
+    const incl = (await call('POST', '/api/invoices', { tax_inclusive: true, lines: [
+      { description: 'Étui simple', unit_price: 15, taxable: 1 },
+      { description: 'Étui premium', unit_price: 20, taxable: 1 },
+    ] })).body;
+    assert.equal(incl.tax_inclusive, 1);
+    assert.equal(incl.subtotal, 35);
+    // base 35 / 1,14975 = 30,44 ; TPS 1,52 ; TVQ 3,04 (absorbs the rounding)
+    assert.equal(incl.tax1, 1.52);
+    assert.equal(incl.tax2, 3.04);
+    assert.equal(incl.tax, 4.56);
+    assert.equal(incl.total, 35);
+    assert.equal(incl.subtotal - incl.discount, incl.total);
+    // same sale, taxes added (default) → 35 + 1,75 + 3,49 = 40,24
+    const excl = (await call('POST', '/api/invoices', { lines: [
+      { description: 'Étui simple', unit_price: 15, taxable: 1 },
+      { description: 'Étui premium', unit_price: 20, taxable: 1 },
+    ] })).body;
+    assert.equal(excl.tax_inclusive, 0);
+    assert.equal(excl.subtotal, 35);
+    assert.equal(excl.tax1, 1.75);
+    assert.equal(excl.tax2, 3.49);
+    assert.equal(excl.total, 40.24);
+    // discount is spread the same way when taxes are included (15 − 3 = 12 tout compris)
+    const disc = (await call('POST', '/api/invoices', { tax_inclusive: true, discount: 3, lines: [{ description: 'Étui simple', unit_price: 15, taxable: 1 }] })).body;
+    assert.equal(disc.total, 12);
+    assert.equal(disc.tax1, 0.52);
+    assert.equal(disc.tax2, 1.04);
+    // non-taxable line: no tax extracted from it
+    const free = (await call('POST', '/api/invoices', { tax_inclusive: true, lines: [{ description: 'Gift', unit_price: 50, taxable: 0 }] })).body;
+    assert.equal(free.tax1, 0);
+    assert.equal(free.tax2, 0);
+    assert.equal(free.total, 50);
+    // re-reading the invoice keeps the flag; old invoices stay tax-added
+    const again = (await call('GET', `/api/invoices/${incl.id}`)).body;
+    assert.equal(again.tax_inclusive, 1);
+    assert.equal(again.total, 35);
+    const old = (await call('GET', `/api/invoices/${excl.id}`)).body;
+    assert.equal(old.tax_inclusive, 0);
+    assert.equal(old.total, 40.24);
+  });
+
   await t.test('POS sections setting round-trips and matches categories ignoring case and accents', async () => {
     // defaults come from the code when the key is absent from the database
     assert.deepEqual((await call('GET', '/api/settings')).body.pos_sections, ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation']);
