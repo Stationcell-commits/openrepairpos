@@ -76,7 +76,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
 
 ### Point of sale and invoices
-- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
+- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Section buttons filter products by category (editable list in Settings → Store); matching ignores case and accents.
 - Edit quantity and price, discount, sales taxes (two shop-wide rates, e.g. TPS + TVQ, with per-item taxable/non-taxable).
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
