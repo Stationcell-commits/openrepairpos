@@ -466,7 +466,7 @@ function invoiceReceiptHTML(inv, S) {
     <div class="r-center"><img src="${LOGO_SRC}" class="r-logo" alt="StationCell">
   <div class="r-tagline">VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES</div><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
-    <div class="r-center"><b style="font-size:16px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
+    <div class="r-center"><b style="font-size:21px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
     <div>Client : ${esc(inv.customer_name || 'Walk-in')}</div>
     ${inv.ticket_number ? `<div>Ticket : ${esc(inv.ticket_number)}</div>` : ''}
     ${sep}
@@ -475,7 +475,7 @@ function invoiceReceiptHTML(inv, S) {
     ${row('Sous-total', money(inv.subtotal))}
     ${inv.discount ? row('Rabais', '−' + money(inv.discount)) : ''}
     ${taxRows}
-    <div class="r-row" style="font-size:16px"><b>Total</b><b>${money(inv.total)}</b></div>
+    <div class="r-row" style="font-size:20px"><b>Total</b><b>${money(inv.total)}</b></div>
     ${row('Payé', money(inv.paid))}
     ${inv.balance > 0 ? row('Solde', money(inv.balance)) : ''}
     ${inv.payments.length ? `<div>Modes : ${inv.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
@@ -655,7 +655,7 @@ function ticketReceiptHTML(t, S, trackUrl) {
     <div class="r-center"><img src="${LOGO_SRC}" class="r-logo" alt="StationCell">
   <div class="r-tagline">VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES</div><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
     ${sep}
-    <div class="r-center"><b style="font-size:16px">Reçu de réparation ${esc(t.number)}</b><br>${dt(t.created_at)}</div>
+    <div class="r-center"><b style="font-size:21px">Reçu de réparation ${esc(t.number)}</b><br>${dt(t.created_at)}</div>
     <div>Client : ${esc(t.customer_name)} ${esc(t.customer_phone)}</div>
     <div>Appareil : ${esc([t.brand, t.model].join(' ').trim() || t.device_type)}${t.serial ? ` · ${esc(t.serial)}` : ''}</div>
     <div>Problème : ${esc(t.issue)}</div>
