@@ -489,6 +489,165 @@ function invoiceReceiptHTML(inv, S) {
     <div class="r-center">Scannez pour laisser un avis</div>
     </div>`;
 }
+// Minimal QR encoder: byte mode, error correction level M, versions 1-6.
+// A tracking URL is about 60 bytes, so version 4 usually fits. Returns null
+// when the text is too long for version 6. Verified against the segno
+// reference encoder (see test/receipt.test.js).
+const QR_VERSIONS_M = [
+  { size: 21, total: 26, ecc: 10, blocks: 1, align: [] },
+  { size: 25, total: 44, ecc: 16, blocks: 1, align: [6, 18] },
+  { size: 29, total: 70, ecc: 26, blocks: 1, align: [6, 22] },
+  { size: 33, total: 100, ecc: 18, blocks: 2, align: [6, 26] },
+  { size: 37, total: 134, ecc: 24, blocks: 2, align: [6, 30] },
+  { size: 41, total: 172, ecc: 16, blocks: 4, align: [6, 34] },
+];
+// Format info (15 bits, MSB first) for error correction level M, masks 0-7.
+const QR_FORMAT_M = ['101010000010010', '101000100100101', '101111001111100', '101101101001011', '100010111111001', '100000011001110', '100111110010111', '100101010100000'];
+function qrGalois() {
+  const exp = new Uint8Array(512); const log = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+  return { exp, log };
+}
+const qrMul = (a, b, gf) => (a && b ? gf.exp[(gf.log[a] + gf.log[b]) % 255] : 0);
+function qrGeneratorPoly(degree, gf) {
+  let poly = [1];
+  for (let i = 0; i < degree; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    for (let j = 0; j < poly.length; j++) { next[j] ^= qrMul(poly[j], gf.exp[i], gf); next[j + 1] ^= poly[j]; }
+    poly = next;
+  }
+  return poly;
+}
+function qrECC(data, degree, gf) {
+  const gen = qrGeneratorPoly(degree, gf); // lowest-first, gen[degree] is 1
+  const res = new Array(degree).fill(0);
+  for (const b of data) {
+    const factor = b ^ res[0];
+    res.shift(); res.push(0);
+    // The division needs the generator coefficients highest-first.
+    for (let i = 0; i < degree; i++) res[i] ^= qrMul(gen[degree - 1 - i], factor, gf);
+  }
+  return res;
+}
+function qrMatrix(text) {
+  const gf = qrGalois();
+  const bytes = new TextEncoder().encode(text);
+  const vi = QR_VERSIONS_M.findIndex((v) => bytes.length <= v.total - v.ecc * v.blocks - 2);
+  if (vi === -1) return null;
+  const v = QR_VERSIONS_M[vi];
+  const size = v.size;
+  const dataLen = v.total - v.ecc * v.blocks;
+  // Bit stream: mode 0100, 8-bit length, data, terminator, byte pad, 0xEC/0x11 pad.
+  const bits = [];
+  const push = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+  push(0b0100, 4); push(bytes.length, 8);
+  for (const b of bytes) push(b, 8);
+  const capacity = dataLen * 8;
+  push(0, Math.min(4, capacity - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const pad = [0xec, 0x11];
+  for (let i = 0; bits.length < capacity; i++) push(pad[i % 2], 8);
+  const codewords = [];
+  for (let i = 0; i < bits.length; i += 8) codewords.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  // Split into blocks, add ECC, interleave data then ECC codewords.
+  const perBlock = dataLen / v.blocks;
+  const blocks = [];
+  for (let b = 0; b < v.blocks; b++) blocks.push(codewords.slice(b * perBlock, (b + 1) * perBlock));
+  const stream = [];
+  for (let i = 0; i < perBlock; i++) for (const bl of blocks) stream.push(bl[i]);
+  const eccBlocks = blocks.map((bl) => qrECC(bl, v.ecc, gf));
+  for (let i = 0; i < v.ecc; i++) for (const eb of eccBlocks) stream.push(eb[i]);
+  const allBits = [];
+  for (const cw of stream) for (let i = 7; i >= 0; i--) allBits.push((cw >> i) & 1);
+  // Matrix with the function patterns.
+  const matrix = Array.from({ length: size }, () => new Array(size).fill(null));
+  const func = Array.from({ length: size }, () => new Array(size).fill(false));
+  const set = (r, c, val) => { matrix[r][c] = val; func[r][c] = true; };
+  const finder = (r0, c0) => {
+    for (let r = -1; r < 8; r++) for (let c = -1; c < 8; c++) {
+      const r1 = r0 + r; const c1 = c0 + c;
+      if (r1 < 0 || c1 < 0 || r1 >= size || c1 >= size) continue;
+      let val;
+      if (r === -1 || r === 7 || c === -1 || c === 7) val = 0; // separator
+      else if (r === 0 || r === 6 || c === 0 || c === 6) val = 1; // outer border
+      else if (r === 1 || r === 5 || c === 1 || c === 5) val = 0; // white ring
+      else val = 1; // center 3x3
+      set(r1, c1, val);
+    }
+  };
+  finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+  for (let i = 8; i < size - 8; i++) { set(6, i, i % 2 === 0 ? 1 : 0); set(i, 6, i % 2 === 0 ? 1 : 0); } // timing
+  for (const r of v.align) for (const c of v.align) {
+    if (matrix[r][c] !== null) continue; // overlaps a finder pattern
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) set(r + dr, c + dc, (Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0)) ? 1 : 0);
+  }
+  set(4 * (vi + 1) + 9, 8, 1); // dark module
+  for (let i = 0; i < 9; i++) { if (i !== 6) { func[8][i] = true; func[i][8] = true; } } // format areas
+  for (let i = 0; i < 8; i++) { func[8][size - 1 - i] = true; func[size - 1 - i][8] = true; }
+  // Data goes in a zigzag from the bottom right, skipping the timing column.
+  let bit = 0; let up = true;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col--;
+    for (let k = 0; k < size; k++) {
+      const row = up ? size - 1 - k : k;
+      for (let c = 0; c < 2; c++) {
+        const cc = col - c;
+        if (!func[row][cc]) matrix[row][cc] = bit < allBits.length ? allBits[bit++] : 0;
+      }
+    }
+    up = !up;
+  }
+  const masks = [
+    (r, c) => (r + c) % 2 === 0,
+    (r, c) => r % 2 === 0,
+    (r, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => ((r * c) % 2 + (r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2 + (r * c) % 3) % 2) === 0,
+    (r, c) => (((r + c) % 2 + (r * c) % 3) % 2) === 0,
+  ];
+  const writeFormat = (m, mask) => {
+    const f = QR_FORMAT_M[mask];
+    const p1 = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
+    const p2 = [[8, size - 1], [8, size - 2], [8, size - 3], [8, size - 4], [8, size - 5], [8, size - 6], [8, size - 7], [8, size - 8], [size - 7, 8], [size - 6, 8], [size - 5, 8], [size - 4, 8], [size - 3, 8], [size - 2, 8], [size - 1, 8]];
+    p1.forEach(([r, c], i) => { m[r][c] = Number(f[i]); });
+    p2.forEach(([r, c], i) => { m[r][c] = Number(f[14 - i]); }); // second copy is written LSB first
+  };
+  const penalty = (m) => {
+    let score = 0;
+    const runs = (line) => { let run = 1; for (let i = 1; i < line.length; i++) { if (line[i] === line[i - 1]) { run++; if (run === 5) score += 3; else if (run > 5) score += 1; } else run = 1; } };
+    for (let r = 0; r < size; r++) runs(m[r]);
+    for (let c = 0; c < size; c++) runs(m.map((row) => row[c]));
+    for (let r = 0; r < size - 1; r++) for (let c = 0; c < size - 1; c++) if (m[r][c] === m[r][c + 1] && m[r][c] === m[r + 1][c] && m[r][c] === m[r + 1][c + 1]) score += 3;
+    const finderLike = (line) => { const s = line.join(''); let i = 0; while ((i = s.indexOf('10111010000', i)) !== -1) { score += 40; i++; } i = 0; while ((i = s.indexOf('00001011101', i)) !== -1) { score += 40; i++; } };
+    for (let r = 0; r < size; r++) finderLike(m[r]);
+    for (let c = 0; c < size; c++) finderLike(m.map((row) => row[c]));
+    const dark = m.flat().reduce((a, b) => a + b, 0);
+    score += Math.floor(Math.abs((dark * 100) / (size * size) - 50) / 5) * 10;
+    return score;
+  };
+  let best = null; let bestScore = Infinity; let bestMask = 0;
+  for (let mask = 0; mask < 8; mask++) {
+    const m = matrix.map((row) => row.slice());
+    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!func[r][c] && masks[mask](r, c)) m[r][c] ^= 1;
+    writeFormat(m, mask);
+    const s = penalty(m);
+    if (s < bestScore) { bestScore = s; best = m; bestMask = mask; }
+  }
+  return { size, mask: bestMask, modules: best };
+}
+// Inline SVG for a QR code (quiet zone included), sized by the .r-qr CSS class.
+function qrSVG(text) {
+  const q = qrMatrix(text);
+  if (!q) return '';
+  const n = q.size + 8;
+  let rects = '';
+  for (let r = 0; r < q.size; r++) for (let c = 0; c < q.size; c++) if (q.modules[r][c]) rects += `<rect x="${c + 4}" y="${r + 4}" width="1" height="1"/>`;
+  return `<svg class="r-qr" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg"><rect width="${n}" height="${n}" fill="#fff"/>${rects}</svg>`;
+}
 function ticketReceiptHTML(t, S, trackUrl) {
   const sep = '<div class="r-sep"></div>';
   const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
@@ -510,10 +669,9 @@ function ticketReceiptHTML(t, S, trackUrl) {
     ${S.terms ? `<div class="r-terms">${esc(S.terms)}</div>` : ''}
     <div class="r-center">Signature : ______________________</div>
     ${sep}
-    <div class="r-center">Laissez-nous un avis !</div>
-    <div class="r-stars">★★★★★</div>
-    <img src="${QR_SRC}" class="r-qr" alt="QR code avis Google">
-    <div class="r-center">Scannez pour laisser un avis</div>
+    <div class="r-center">Suivez votre réparation !</div>
+    ${qrSVG(trackUrl)}
+    <div class="r-center">Scannez pour suivre votre réparation</div>
     </div>`;
 }
 function docHead(title, number, date) {
