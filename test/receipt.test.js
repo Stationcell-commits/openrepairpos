@@ -178,6 +178,7 @@ test('80mm ticket receipt shows the device and the estimate', () => {
   assert.ok(html.includes(money(120)), 'estimate must show');
   assert.ok(html.includes(money(50)), 'deposit must show');
   assert.ok(html.includes('Suivez votre réparation'), 'ticket receipt must point customers to tracking, not to a review');
+  assert.ok(!html.includes('https://example.com/track/abc'), 'ticket receipt must not print the tracking URL as text, only the QR code');
   assert.ok(html.includes('<svg class="r-qr"'), 'ticket receipt must show the tracking QR code');
   assert.ok(html.includes('Scannez pour suivre votre réparation'), 'ticket receipt must invite customers to scan the tracking QR code');
   assert.ok(!html.includes('Laissez-nous un avis'), 'ticket receipt must not show the review QR code anymore');
