@@ -129,7 +129,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 **Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, Parts4Cells reorder list, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
 
 **How to connect:**
-1. In OpenRepairPOS: Settings → AI & API → Create key. Copy the MCP link.
+1. In OpenRepairPOS: Settings → AI & API → type a name for the key in the field and click Create key. Copy the MCP link.
 2. **Claude:** Customize → Connectors → + Add → Add custom connector → paste the link. Works on all Claude plans; the Free plan allows one custom connector. Once added, it also works in the Claude mobile apps.
 3. **ChatGPT:** turn on Developer mode, then add the link as an app. This is a beta and needs a paid plan. *Plan details vary by source; verify on OpenAI's help center before publishing a specific plan list.*
 
