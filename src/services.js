@@ -676,6 +676,35 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     return inv;
   });
 }
+// Add one retail line to an invoice that is not void, e.g. a tempered glass
+// the customer decides to take when picking up a repair. Totals are
+// recomputed over all lines (so the discount and both taxes stay right) and
+// the paid status follows the new balance: a paid invoice reopens as partial.
+function addInvoiceLine({ invoice_id, item_id = null, description = '', qty = 1, unit_price = null }, actor) {
+  return tx(() => {
+    const inv = getInvoice(invoice_id);
+    if (inv.status === 'void') throw new AppError('Invoice is void');
+    const item = item_id ? get('SELECT * FROM items WHERE id = ?', item_id) : null;
+    if (item_id && !item) throw notFound('Item');
+    const line = {
+      item_id: item?.id || null, description: String(description || item?.name || 'Item'), qty: posQty(qty),
+      unit_price: Math.max(0, money(unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(item?.cost ?? 0)),
+      taxable: item ? (item.taxable ? 1 : 0) : 1, from_ticket: false,
+    };
+    run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,0)',
+      inv.id, line.item_id, line.description, line.qty, line.unit_price, line.unit_cost, line.taxable);
+    // Retail lines take stock now, same as at invoice creation.
+    if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: -line.qty, reason: 'Sale', ref: inv.number }, actor);
+    const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
+    const s = getSettings();
+    const totals = calcTotals(lines, inv.discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    run('UPDATE invoices SET subtotal = ?, tax = ?, tax1 = ?, tax2 = ?, total = ? WHERE id = ?', totals.subtotal, totals.tax, totals.tax1, totals.tax2, totals.total, inv.id);
+    syncPaid(inv.id);
+    audit(actor?.name, 'invoice.add_line', { invoice: inv.number, line: line.description });
+    if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Added to invoice ${inv.number}: ${line.description} × ${line.qty}` }, actor);
+    return getInvoice(inv.id);
+  });
+}
 function getInvoice(idOrNumber) {
   const inv = get(`SELECT i.*, c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
                           c.address AS customer_address, t.number AS ticket_number, t.warranty_days
@@ -976,7 +1005,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,
