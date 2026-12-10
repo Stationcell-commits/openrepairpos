@@ -845,7 +845,7 @@ async function pagePOS(el) {
   const normSec = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
       <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="secs" style="margin-top:10px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
+    <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div class="row" style="margin:8px 0;flex-wrap:wrap"><input id="mdesc" placeholder="Article manuel — description…" style="flex:1;min-width:140px"><input id="mprice" type="number" min="0" step="0.01" placeholder="Prix" style="width:110px"><button class="btn" id="madd">+ Ajouter</button></div><div id="cart"></div></div></div>`;
   const drawSecs = () => {
     $('#secs').innerHTML = [''].concat(sections).map((s) => `<button class="btn sm${section === s ? ' primary' : ''}" data-sec="${esc(s)}">${s === '' ? 'All' : esc(s)}</button>`).join('');
     $$('#secs [data-sec]', el).forEach((b) => (b.onclick = () => { section = b.dataset.sec; drawSecs(); tiles(); }));
@@ -899,7 +899,7 @@ async function pagePOS(el) {
       <div class="row" style="margin-top:8px"><label class="check" style="margin:0"><input type="checkbox" id="taxincl" ${taxInclusive ? 'checked' : ''}> Taxes incluses</label></div>
       <table class="totals" id="tot" style="margin-top:8px"></table>
       <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${mth[0].toUpperCase() + mth.slice(1)}</button>`).join('')}<button class="btn" data-pay="">Save unpaid</button><button class="btn danger" id="clear">Clear</button></div>`
-      : '<div class="muted">Cart is empty. Tap a product or scan a barcode.</div>';
+      : '<div class="muted">Cart is empty. Tap a product, scan a barcode, or add a manual item.</div>';
     drawTotals();
     $$('[data-q]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.q].qty = Math.max(0, Number(x.value) || 0); drawTotals(); }));
     $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, Number(x.value) || 0); drawTotals(); }));
@@ -925,6 +925,20 @@ async function pagePOS(el) {
   };
   $('#q').oninput = tiles;
   $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
+  // Manual item: sell a product that is not in the inventory yet (temporary,
+  // while the catalog is being entered). The line has no item, so it never
+  // touches stock; the server taxes it like any other retail line.
+  const addManual = () => {
+    const description = $('#mdesc').value.trim();
+    const price = Math.max(0, Number($('#mprice').value) || 0);
+    if (!description) { $('#mdesc').focus(); return; }
+    cart.push({ description, qty: 1, unit_price: price, taxable: 1 });
+    $('#mdesc').value = ''; $('#mprice').value = '';
+    draw(); $('#mdesc').focus();
+  };
+  $('#madd').onclick = addManual;
+  $('#mdesc').onkeydown = (e) => { if (e.key === 'Enter') addManual(); };
+  $('#mprice').onkeydown = (e) => { if (e.key === 'Enter') addManual(); };
   showCust(null); drawSecs(); tiles(); draw();
 }
 
