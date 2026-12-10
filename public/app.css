@@ -59,6 +59,7 @@ main { padding: 22px 28px 60px; min-width: 0; }
 .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 12px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .btn:hover { border-color: var(--muted); text-decoration: none; }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.btn.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
 .btn.danger { color: var(--danger); }
 .btn.sm { padding: 4px 8px; font-size: 12px; }
 .btn:disabled { opacity: .5; cursor: default; }
