@@ -424,4 +424,43 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     }
     await client.close();
   });
+
+  await t.test('public website booking: POST /book', async () => {
+    const site = { origin: 'https://stationcell.ca' };
+    const book = (body, headers = site) => call('POST', '/api/book', body, headers);
+    // CORS preflight from the website is answered; other origins are refused.
+    const pre = await fetch(base + '/api/book', { method: 'OPTIONS', headers: { Origin: 'https://stationcell.ca', 'Access-Control-Request-Method': 'POST' } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), 'https://stationcell.ca');
+    const preBad = await fetch(base + '/api/book', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
+    assert.equal(preBad.status, 403);
+    // A valid booking lands in the planner with source 'web'.
+    const ok = await book({ name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-15T10:00', title: 'iPhone 13 — Écran de base', notes: 'Courriel : web@example.com' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.source, 'web');
+    assert.equal(ok.body.starts_at, '2030-06-15T10:00');
+    assert.equal(ok.body.minutes, 30);
+    assert.ok(ok.body.id);
+    const day = (await call('GET', '/api/appointments?from=2030-06-15&to=2030-06-15')).body;
+    assert.ok(day.some((a) => a.id === ok.body.id), 'the booking must show in the planner');
+    // The answer carries the website origin so the browser can read it.
+    const raw = await fetch(base + '/api/book', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://stationcell.ca' }, body: JSON.stringify({ name: 'Web Client', phone: '514-555-0112', starts_at: '2030-06-15T11:00', title: 'iPhone 13 — Batterie' }) });
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get('access-control-allow-origin'), 'https://stationcell.ca');
+    // Invalid input is rejected, not stored.
+    for (const bad of [
+      { phone: '514-555-0111', starts_at: '2030-06-15T14:30', title: 'iPhone 13 — Écran' },
+      { name: 'Web Client', starts_at: '2030-06-15T14:30', title: 'iPhone 13 — Écran' },
+      { name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-15T14:30' },
+      { name: 'Web Client', phone: '514-555-0111', starts_at: '2020-01-01T14:30', title: 'iPhone 13 — Écran' },
+      { name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-15T09:30', title: 'iPhone 13 — Écran' },
+      { name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-15T19:00', title: 'iPhone 13 — Écran' },
+    ]) assert.equal((await book(bad)).status, 400, JSON.stringify(bad));
+    // 5 bookings per IP per hour: 3 more valid ones fill the quota, the 6th is refused.
+    for (const time of ['14:30', '16:00', '18:30']) {
+      const r = await book({ name: 'Web Client', phone: '514-555-0111', starts_at: `2030-06-15T${time}`, title: 'iPhone 13 — Écran' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    }
+    assert.equal((await book({ name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-16T10:00', title: 'iPhone 13 — Écran' })).status, 429);
+  });
 });
