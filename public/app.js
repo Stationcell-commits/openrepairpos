@@ -548,7 +548,7 @@ async function pageInventory(el) {
   el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
     <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['service', 'Services']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '' });
+    const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '', limit: '5000' });
     const rows = await GET('/items?' + qs);
     $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
       ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
@@ -651,7 +651,10 @@ async function pagePrices(el) {
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
   const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false;
-  const items = await GET('/items');
+  // Load the whole catalog (up to 5000): the server defaults to 200 rows, and with a
+  // large repair catalog the search box would otherwise never find items past the
+  // first 200 alphabetically. Tiles still show only the first 60 matches.
+  const items = await GET('/items?limit=5000');
   const sections = S.pos_sections || [];
   // Section buttons match item categories ignoring case, accents and extra spaces.
   const normSec = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
