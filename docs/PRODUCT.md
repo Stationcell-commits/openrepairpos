@@ -111,6 +111,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.
 - **Technicians:** tickets closed, hours logged, revenue, profit, revenue per hour, commission.
 - Any date range, in the shop's time zone. CSV export.
+- **Period shortcuts:** Today, Yesterday, Last 7 days, This month and 30 days above the report — one click, no dates to type. The shortcut matching the range on screen is highlighted; "30 days" is the default view.
 
 ### Team
 - Unlimited users. Roles:
