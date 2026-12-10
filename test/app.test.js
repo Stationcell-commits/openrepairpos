@@ -286,6 +286,14 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.ok(appJs.includes("GET('/items?limit=5000')"), 'POS must request the full catalog');
   });
 
+  await t.test('API key creation uses an inline name field, not a native prompt', async () => {
+    // A native prompt() for the key name is auto-dismissed by automated browsers
+    // and awkward on mobile, so no key could be created from it at all.
+    const appJs = await (await fetch(base + '/app.js')).text();
+    assert.ok(appJs.includes('id="nkname"'), 'key name field must exist on the settings page');
+    assert.ok(!appJs.includes("prompt('Name this key"), 'key creation must not use a native prompt');
+  });
+
   await t.test('Parts4Cells integration is always on and cannot be disabled', async () => {
     await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2 });
     await call('PUT', '/api/settings', { p4c_enabled: false, p4c_search_url: 'https://other.example/?q={query}' });
