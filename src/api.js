@@ -36,6 +36,39 @@ add('POST', '/login', 'public', (c) => { const u = A.login(c.body.email, c.body.
 add('POST', '/logout', 'tech', (c) => { if (c.user.id) A.endSessions(c.user.id); c.logout(); return { ok: true }; });
 add('GET', '/track/:code', 'public', (c) => S.publicTicket(c.params.code));
 
+// ---- public booking from the shop website (stationcell.ca)
+// The website is static, so its form posts here directly. Only the shop's
+// own site origins (and localhost, for testing) may call it, and each IP
+// may book 5 times per hour. Anything else is refused like any cross-site
+// write (see handleApi below).
+const BOOK_ORIGINS = ['https://stationcell.ca', 'https://stationcell.pages.dev'];
+function bookOrigin(request) {
+  const origin = request.headers.get('origin') || '';
+  if (BOOK_ORIGINS.includes(origin)) return origin;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
+  return '';
+}
+// Successful public bookings per IP per rolling hour, capped like the login
+// throttle in auth.js. Failed attempts don't count: a typo must not lock a
+// real customer out.
+const bookHits = new Map();
+function checkBookRate(ip) {
+  const now = Date.now();
+  const list = (bookHits.get(ip) || []).filter((t) => now - t < 60 * 60e3);
+  if (list.length) bookHits.set(ip, list); else bookHits.delete(ip);
+  if (list.length >= 5) throw new S.AppError('Too many booking requests. Try again later.', 429);
+  return () => {
+    if (bookHits.size > 5000) bookHits.delete(bookHits.keys().next().value);
+    list.push(now); bookHits.set(ip, list);
+  };
+}
+add('POST', '/book', 'public', (c) => {
+  const record = checkBookRate(c.ip);
+  const appt = S.bookPublicAppointment(c.body);
+  record();
+  return appt;
+});
+
 // ---- signed in
 add('GET', '/me', 'tech', (c) => ({ ...c.user, ...(c.user.id ? S.clockStatus(c.user) : {}) }));
 add('POST', '/clock/:action', 'tech', (c) => S.clock(c.user, c.params.action));
@@ -124,6 +157,14 @@ const cookieOf = (req, name) => (req.headers.get('cookie') || '').split(';').map
 
 async function handleApi(request, path, ip = '') {
   const url = new URL(request.url);
+  // CORS for the public website booking only: the browser needs these headers
+  // on the preflight and on the answer (including errors) to read the result.
+  const cors = path === '/book' ? bookOrigin(request) : '';
+  const corsHeaders = cors ? { 'Access-Control-Allow-Origin': cors, Vary: 'Origin' } : {};
+  if (request.method === 'OPTIONS' && path === '/book') {
+    if (!cors) return json({ error: 'Origin not allowed' }, 403);
+    return new Response(null, { status: 204, headers: { ...corsHeaders, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
+  }
   const route = routes.find((r) => r.method === request.method && r.re.test(path));
   if (!route) { await request.arrayBuffer().catch(() => {}); return json({ error: 'Not found' }, routes.some((r) => r.re.test(path)) ? 405 : 404); }
 
@@ -157,12 +198,12 @@ async function handleApi(request, path, ip = '') {
       if (rank[c.user.role] < rank[route.access]) return json({ error: `Requires ${route.access} role` }, 403);
       // Cookie-authenticated writes must come from our own pages (CSRF protection).
       if (!bearer && request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Cross-site request blocked' }, 403);
-    } else if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Cross-site request blocked' }, 403);
-    return json(await route.fn(c), 200, headers);
+    } else if (request.method !== 'GET' && !sameOrigin(request, url) && !(path === '/book' && cors)) return json({ error: 'Cross-site request blocked' }, 403);
+    return json(await route.fn(c), 200, { ...headers, ...corsHeaders });
   } catch (e) {
     const f = S.friendlyError(e);
-    if (!f) { console.error(e); return json({ error: 'Server error' }, 500); }
-    return json({ error: f.message }, f.status || 400);
+    if (!f) { console.error(e); return json({ error: 'Server error' }, 500, corsHeaders); }
+    return json({ error: f.message }, f.status || 400, corsHeaders);
   }
 }
 
