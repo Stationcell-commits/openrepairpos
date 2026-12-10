@@ -102,7 +102,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - **Parts4Cells reorder list:** low-stock items with suggested quantities and a "Find on Parts4Cells" link each, a downloadable order list, and one click to turn them into a purchase order. It links to Parts4Cells' search; it doesn't place orders or check live prices or stock. The links carry a fixed tag (`utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links`) so Parts4Cells can count visits from the app; the tag is the same for every shop and identifies no one (owner decision 2026-11-04). The app's Referrer-Policy is same-origin, so the shop's address isn't sent either.
 
 ### Appointments
-- Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
+- Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant (badge "AI") or from the shop website (badge "Site web").
 - **Website bookings:** the shop website sends its booking form straight to the shop: a public `POST /api/book` (no login) that takes name, phone, date/time and repair, books 30 minutes with source `web`, and shows in the planner and on the dashboard. It only accepts shop hours (10:00–18:30, today or later), at most 5 bookings per IP per hour, and only from the shop's own site (`stationcell.ca`, `stationcell.pages.dev`, localhost for testing).
 
 ### Reports
