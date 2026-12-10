@@ -269,3 +269,11 @@ test('price list quick pick matches only the typed device', () => {
   assert.ok(!priceMatchesDevice(rows[2], 'iPhone 13'), 'iPhone 17 must not match iPhone 13');
   assert.ok(!priceMatchesDevice(rows[3], 'iPhone 13'), 'a Samsung must not match iPhone 13');
 });
+
+test('POS has a manual item entry for products not in inventory yet', () => {
+  assert.ok(src.includes('id="mdesc"'), 'POS must have a manual description field');
+  assert.ok(src.includes('id="mprice"'), 'POS must have a manual price field');
+  assert.ok(src.includes('id="madd"'), 'POS must have a manual add button');
+  assert.ok(src.includes('cart.push({ description, qty: 1, unit_price: price, taxable: 1 })'), 'a manual line must enter the cart with a description and price and no inventory item');
+  assert.ok(src.includes('add a manual item'), 'the empty cart hint must mention the manual item');
+});
