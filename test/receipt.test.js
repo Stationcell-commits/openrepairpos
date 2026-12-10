@@ -270,6 +270,15 @@ test('price list quick pick matches only the typed device', () => {
   assert.ok(!priceMatchesDevice(rows[3], 'iPhone 13'), 'a Samsung must not match iPhone 13');
 });
 
+test('appointment rows badge website and AI bookings', () => {
+  const apptSourcePill = new Function(`${extractFunction('apptSourcePill')}\nreturn apptSourcePill;`)();
+  assert.ok(apptSourcePill('web').includes('Site web'), 'website bookings must carry a Site web badge');
+  assert.ok(apptSourcePill('ai').includes('AI'), 'AI bookings keep their AI badge');
+  assert.equal(apptSourcePill('staff'), '', 'hand-entered bookings have no badge');
+  assert.equal(apptSourcePill(undefined), '', 'a missing source has no badge');
+  assert.ok(src.includes('apptSourcePill(a.source)'), 'the planner must use the badge helper');
+});
+
 test('POS has a manual item entry for products not in inventory yet', () => {
   assert.ok(src.includes('id="mdesc"'), 'POS must have a manual description field');
   assert.ok(src.includes('id="mprice"'), 'POS must have a manual price field');
