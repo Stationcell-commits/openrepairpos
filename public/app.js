@@ -795,13 +795,45 @@ async function pageInvoice(el, id) {
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   const receiptDoc = () => invoiceReceiptHTML(i, S);
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
   if ($('#pay')) $('#pay').onclick = () => {
     const m = modal(`<h2>Take payment</h2><form id="pf">${field('Amount', inp('amount', i.balance, 'type="number" step="0.01" required autofocus'))}${field('Method', sel('method', [['cash', 'Cash'], ['card', 'Card'], ['transfer', 'Bank transfer'], ['store_credit', 'Store credit'], ['other', 'Other']], 'cash'))}${field('Reference', inp('reference'))}<button class="btn primary">Record payment</button></form>`);
     $('#pf', m).onsubmit = act(async (e) => { await POST(`/invoices/${i.id}/payments`, form(e.target)); closeModal(); toast('Payment recorded'); pageInvoice(el, id); });
+  };
+  // Add a retail item to this invoice before (or after) payment: a tempered
+  // glass, a case or a cable the customer takes with the repair. Stock is
+  // deducted like a POS sale and the totals and balance are recomputed.
+  if ($('#additem')) $('#additem').onclick = async () => {
+    const all = (await GET('/items?limit=5000')).filter((x) => x.kind !== 'service');
+    const lines = [];
+    const m = modal(`<h2>Add item to invoice</h2>
+      <div class="row"><input class="grow" id="iq" placeholder="Search tempered glass, case, cable…"></div><div id="ir"></div>
+      <div class="hr"></div><div id="ls"></div>
+      <div class="row" style="margin-top:8px"><input class="grow" id="cd" placeholder="Custom item (optional)"><input id="cp" type="number" step="0.01" min="0" placeholder="Price" style="width:110px"><button class="btn" id="cadd">Add</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="save">Add to invoice</button></div>`, { wide: true });
+    const draw = () => {
+      $('#ls', m).innerHTML = lines.length ? `<table>${lines.map((l, idx) => `<tr><td>${esc(l.description)}</td><td style="width:80px"><input type="number" min="1" value="${l.qty}" data-q="${idx}"></td><td style="width:110px"><input type="number" step="0.01" min="0" value="${l.unit_price}" data-c="${idx}"></td><td><button class="btn sm danger" data-r="${idx}">✕</button></td></tr>`).join('')}</table>` : '<div class="muted small">No items yet — search the inventory above, or add a custom line.</div>';
+      $$('[data-q]', m).forEach((x) => (x.onchange = () => (lines[x.dataset.q].qty = Number(x.value))));
+      $$('[data-c]', m).forEach((x) => (x.onchange = () => (lines[x.dataset.c].unit_price = Number(x.value))));
+      $$('[data-r]', m).forEach((x) => (x.onclick = () => { lines.splice(x.dataset.r, 1); draw(); }));
+    };
+    $('#iq', m).oninput = (e) => {
+      const q = e.target.value.toLowerCase();
+      const hits = q ? all.filter((x) => `${x.name} ${x.sku} ${x.category}`.toLowerCase().includes(q)).slice(0, 8) : [];
+      $('#ir', m).innerHTML = hits.map((x) => `<div class="row" style="justify-content:space-between;padding:4px 0"><span>${esc(x.name)} <span class="muted small">${money(x.price)} · ${x.stock} in stock</span></span><button class="btn sm" data-a="${x.id}">Add</button></div>`).join('');
+      $$('[data-a]', m).forEach((b) => (b.onclick = () => { const x = all.find((y) => y.id == b.dataset.a); lines.push({ item_id: x.id, description: x.name, qty: 1, unit_price: x.price }); draw(); }));
+    };
+    $('#cadd', m).onclick = act(async () => {
+      const d = $('#cd', m).value.trim(); const p = Number($('#cp', m).value);
+      if (!d) throw new Error('Type a description for the custom item');
+      if (!(p >= 0)) throw new Error('Type a price for the custom item');
+      lines.push({ description: d, qty: 1, unit_price: p }); $('#cd', m).value = ''; $('#cp', m).value = ''; draw();
+    });
+    $('#save', m).onclick = act(async () => { if (!lines.length) throw new Error('Add at least one item'); for (const l of lines) await POST(`/invoices/${i.id}/lines`, l); closeModal(); toast('Item added'); pageInvoice(el, id); });
+    draw();
   };
 }
 
