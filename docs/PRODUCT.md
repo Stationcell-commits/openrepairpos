@@ -58,7 +58,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 ### Repair tickets
 - Check in a device: customer, device type, brand, model, IMEI/serial, passcode, problem, priority, due date.
 - Repair type (editable list) and up to 30 shop-defined extra fields (e.g. VIN, mileage, color).
-- Quick pick from the shop's repair price list, which fills in device, price and warranty, and reserves the linked part.
+- Quick pick from the shop's repair price list, which fills in device, price and warranty, and reserves the linked part. The list narrows live to the brand and model typed in the ticket form, so a shop with hundreds of prices does not scroll the whole list to find one model; with no brand or model typed it shows every price.
 - Pre-repair and post-repair checklists (editable list).
 - Custom statuses in the shop's own order. Default: New → Diagnosing → Waiting for approval → Waiting for parts → In repair → Ready for pickup → Completed / Cancelled.
 - List view and drag-and-drop board view. Overdue tickets are highlighted. Filter by status, technician and text.
