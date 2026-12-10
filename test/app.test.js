@@ -68,6 +68,36 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('POST', `/api/tickets/${tk.id}/invoice`)).status, 400);
   });
 
+  await t.test('adding a retail line to an invoice updates totals and stock', async () => {
+    // repair 100 $ → 114,98 $ with both taxes
+    const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Repair iPhone 13', unit_price: 100, taxable: 1 }] })).body;
+    assert.equal(inv.total, 114.98);
+    const glass = (await call('POST', '/api/items', { name: 'Tempered glass écran', price: 15, stock: 20 })).body;
+    // a tempered glass taken with the repair: totals recomputed, stock deducted
+    const after = (await call('POST', `/api/invoices/${inv.id}/lines`, { item_id: glass.id, qty: 2 })).body;
+    assert.equal(after.lines.length, 2);
+    assert.equal(after.subtotal, 130);
+    assert.equal(after.tax1, 6.5);
+    assert.equal(after.tax2, 12.97);
+    assert.equal(after.total, 149.47);
+    assert.equal((await call('GET', `/api/items/${glass.id}`)).body.stock, 18);
+    // a custom line (no inventory item) works too
+    const custom = (await call('POST', `/api/invoices/${inv.id}/lines`, { description: 'Cable', unit_price: 10 })).body;
+    assert.equal(custom.lines.length, 3);
+    assert.equal(custom.subtotal, 140);
+    assert.equal(custom.total, 160.96);
+    // a paid invoice reopens with a balance when a line is added
+    const paid = (await call('POST', `/api/invoices/${inv.id}/payments`, { method: 'cash', amount: 160.96 })).body;
+    assert.equal(paid.status, 'paid');
+    const reopened = (await call('POST', `/api/invoices/${inv.id}/lines`, { description: 'Étui simple', unit_price: 20 })).body;
+    assert.equal(reopened.status, 'partial');
+    assert.equal(reopened.total, 183.96);
+    assert.equal(reopened.balance, 23);
+    // a void invoice refuses new lines
+    await call('POST', `/api/invoices/${inv.id}/void`);
+    assert.equal((await call('POST', `/api/invoices/${inv.id}/lines`, { description: 'X', unit_price: 1 })).status, 400);
+  });
+
   await t.test('two tax rates split on the invoice', async () => {
     // defaults: TPS 5% + TVQ 9.975%, both on the taxable base
     const inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Screen', unit_price: 100, taxable: 1 }] })).body;
