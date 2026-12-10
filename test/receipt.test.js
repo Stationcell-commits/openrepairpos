@@ -156,3 +156,23 @@ test('80mm ticket receipt shows the device and the estimate', () => {
   assert.ok(html.includes(money(120)), 'estimate must show');
   assert.ok(html.includes(money(50)), 'deposit must show');
 });
+
+test('price list quick pick matches only the typed device', () => {
+  const priceMatchesDevice = new Function(`${extractFunction('priceMatchesDevice')}\nreturn priceMatchesDevice;`)();
+  const rows = [
+    { brand: 'Apple', model: 'iPhone 13', repair: 'Écran' },
+    { brand: 'Apple', model: 'iPhone 13 Pro Max', repair: 'Batterie' },
+    { brand: 'Apple', model: 'iPhone 17', repair: 'Écran' },
+    { brand: 'Samsung', model: 'Galaxy S24 Ultra', repair: 'Écran' },
+    { brand: 'Apple', model: 'Apple Watch Série 8', repair: 'Écran' },
+  ];
+  const match = (q) => rows.filter((p) => priceMatchesDevice(p, q)).map((p) => p.model);
+  assert.deepEqual(match('iPhone 13'), ['iPhone 13', 'iPhone 13 Pro Max']);
+  assert.deepEqual(match('Galaxy S24'), ['Galaxy S24 Ultra']);
+  assert.deepEqual(match('Apple iPhone 13'), ['iPhone 13', 'iPhone 13 Pro Max']);
+  assert.deepEqual(match(''), rows.map((p) => p.model), 'empty query shows the full list');
+  assert.deepEqual(match('iPhone 13'), match('iphone 13'), 'matching ignores case');
+  assert.ok(priceMatchesDevice(rows[4], 'serie 8'), 'accents must not block a match');
+  assert.ok(!priceMatchesDevice(rows[2], 'iPhone 13'), 'iPhone 17 must not match iPhone 13');
+  assert.ok(!priceMatchesDevice(rows[3], 'iPhone 13'), 'a Samsung must not match iPhone 13');
+});
