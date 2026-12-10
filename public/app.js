@@ -13,6 +13,33 @@ const d = (s) => (s ? new Date(s.length === 10 ? s + 'T12:00' : s.replace(' ', '
 // Local calendar date (YYYY-MM-DD) in the browser's time zone, optionally offset by days.
 const localDate = (d = new Date(), addDays = 0) => { const x = new Date(d); x.setDate(x.getDate() + addDays); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const today = () => localDate();
+// Today's date (YYYY-MM-DD) in the given IANA time zone. Pure, so it is
+// unit-tested: the shop's "today" for reports, not the browser's, because
+// the shop and the browser can be in different zones.
+function tzToday(at, timeZone) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at);
+  const v = (t) => p.find((x) => x.type === t).value;
+  return `${v('year')}-${v('month')}-${v('day')}`;
+}
+// Report date ranges: from a shop-local "today" (YYYY-MM-DD) and a shortcut
+// name, the {from, to} range the Reports page shows. Pure, so it is
+// unit-tested. Day math runs on UTC dates so month/year boundaries and
+// daylight-saving changes cannot shift the result by a day.
+function reportRange(todayStr, shortcut) {
+  const shift = (n) => {
+    const [y, m, d] = todayStr.split('-').map(Number);
+    const x = new Date(Date.UTC(y, m - 1, d) + n * 86400000);
+    return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}-${String(x.getUTCDate()).padStart(2, '0')}`;
+  };
+  switch (shortcut) {
+    case 'today': return { from: todayStr, to: todayStr };
+    case 'yesterday': { const y = shift(-1); return { from: y, to: y }; }
+    case 'last7': return { from: shift(-6), to: todayStr };
+    case 'month': return { from: `${todayStr.slice(0, 8)}01`, to: todayStr };
+    case 'last30': return { from: shift(-29), to: todayStr };
+    default: return { from: shift(-29), to: todayStr };
+  }
+}
 const isRole = (r) => ({ tech: 1, manager: 2, admin: 3 }[ME?.role] >= { tech: 1, manager: 2, admin: 3 }[r]);
 
 async function api(method, url, body) {
@@ -1087,6 +1114,7 @@ async function pageReports(el) {
   const r = await GET('/reports?' + q);
   const max = Math.max(1, ...r.daily.map((x) => x.revenue));
   el.innerHTML = pageTop('Reports', `<form class="row" id="rf"><input type="date" name="from" value="${esc(r.from)}"><input type="date" name="to" value="${esc(r.to)}"><button class="btn">Apply</button><button type="button" class="btn" id="csv">Export CSV</button></form>`) + `
+  <div class="row" id="rr" style="margin-bottom:12px">${[['today', 'Today'], ['yesterday', 'Yesterday'], ['last7', 'Last 7 days'], ['month', 'This month'], ['last30', '30 days']].map(([k, l]) => `<button type="button" class="btn sm" data-range="${k}">${l}</button>`).join('')}</div>
   <div class="grid g4"><div class="card stat"><div class="n">${money(r.sales.revenue)}</div><div class="l">Revenue (incl. tax)</div></div><div class="card stat"><div class="n">${money(r.sales.gross_profit)}</div><div class="l">Gross profit</div></div>
     <div class="card stat"><div class="n">${r.tickets_closed}<span class="muted" style="font-size:14px"> / ${r.tickets_created}</span></div><div class="l">Tickets closed / created</div></div><div class="card stat"><div class="n">${money(r.inventory_value)}</div><div class="l">Inventory value (cost)</div></div></div>
   <div class="grid g2" style="margin-top:14px">
@@ -1105,6 +1133,16 @@ async function pageReports(el) {
     ${r.by_technician.map((x) => `<tr><td>${esc(x.tech)}</td><td class="right">${x.closed}</td><td class="right">${x.hours}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.profit)}</td><td class="right">${x.hours ? money(x.revenue / x.hours) : '—'}</td><td class="right">${x.commission_rate ? `<b>${money(x.commission)}</b> <span class="small muted">(${x.commission_rate}% of ${esc(x.commission_basis)})</span>` : '<span class="muted small">no rate set</span>'}</td></tr>`).join('')}</table></div>` : '<div class="muted">—</div>'}
     <p class="small muted" style="margin-bottom:0">Set commission rates in Settings → Users, and choose profit or revenue as the basis in Settings → Tickets.</p></div>`;
   $('#rf').onsubmit = (e) => { e.preventDefault(); location.hash = '#/reports?' + new URLSearchParams(form(e.target)); };
+  // Period shortcuts: same navigation as Apply, with "today" in the shop's
+  // time zone (the browser may be elsewhere). The shortcut whose range
+  // matches the range on screen is marked active.
+  let todayStr = today();
+  if (S.timezone) { try { todayStr = tzToday(new Date(), S.timezone); } catch { todayStr = today(); } }
+  $$('#rr [data-range]').forEach((b) => {
+    const range = reportRange(todayStr, b.dataset.range);
+    if (range.from === r.from && range.to === r.to) b.classList.add('on');
+    b.onclick = () => { location.hash = '#/reports?from=' + range.from + '&to=' + range.to; };
+  });
   $('#csv').onclick = () => { const q2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = ['day,invoices,revenue', ...r.daily.map((x) => `${x.day},${x.invoices},${Number(x.revenue).toFixed(2)}`), '', 'repair_type,jobs,revenue,parts_cost,profit,margin_pct', ...r.by_repair_type.map((x) => [x.repair_type, x.jobs, x.revenue, x.cost, x.profit, x.margin_pct].map(q2).join(',')), '', 'technician,closed,hours,revenue,profit,commission', ...r.by_technician.map((x) => [x.tech, x.closed, x.hours, x.revenue, x.profit, x.commission].map(q2).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `sales-${r.from}-${r.to}.csv`; a.click(); };
 }
 
