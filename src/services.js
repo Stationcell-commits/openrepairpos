@@ -895,6 +895,27 @@ function bookAppointment({ customer_id = null, name = '', phone = '', starts_at,
   emit('appointment.booked', appt);
   return appt;
 }
+// Public booking from the shop website: the same appointment a staff member
+// would book, but only what a customer may send, validated here. The day is
+// the shop-local day (settings time zone); slots are 10:00–18:30 like on
+// the website. Source 'web' so staff can tell where it came from.
+function bookPublicAppointment(body = {}) {
+  const name = String(body.name || '').trim().slice(0, 100);
+  const phone = String(body.phone || '').trim().slice(0, 30);
+  const title = String(body.title || '').trim().slice(0, 200);
+  const notes = String(body.notes || '').trim().slice(0, 1000);
+  const starts_at = String(body.starts_at || '');
+  if (!name) throw new AppError('Name is required');
+  if (!phone) throw new AppError('Phone is required');
+  if (!title) throw new AppError('Device and repair are required');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(starts_at)) throw new AppError('Date and time are required');
+  const day = starts_at.slice(0, 10);
+  const time = starts_at.slice(11, 16);
+  if (Number.isNaN(Date.parse(day + 'T' + time + ':00'))) throw new AppError('Date and time are not valid');
+  if (day < localToday()) throw new AppError('Date must be today or later');
+  if (time < '10:00' || time > '18:30') throw new AppError('Time must be between 10:00 and 18:30');
+  return bookAppointment({ name, phone, starts_at, title, notes, minutes: 30, source: 'web' }, null);
+}
 function updateAppointment(id, data) {
   if ('status' in data && !['booked', 'done', 'cancelled', 'no_show'].includes(data.status)) throw new AppError('status must be booked, done, cancelled or no_show');
   if ('starts_at' in data && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(data.starts_at)) throw new AppError('starts_at must look like 2026-11-05T14:30');
@@ -1007,6 +1028,6 @@ module.exports = {
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
-  listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
+  listAppointments, bookAppointment, bookPublicAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,
 };
