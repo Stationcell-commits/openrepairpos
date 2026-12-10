@@ -271,6 +271,21 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/tickets/%E0')).status, 400);
   });
 
+  await t.test('POS loads the whole catalog, not just the first 200 items', async () => {
+    // A shop with a large repair catalog (hundreds of priced repairs) must find any
+    // item from the POS search box. The server defaults item lists to 200 rows, so
+    // the POS has to ask for more — otherwise items past the first 200 alphabetically
+    // never load and the search reports no match for them.
+    const bulk = Array.from({ length: 250 }, (_, i) => ({ name: `Bulk-${String(i).padStart(3, '0')}`, sku: `BULK-${i}`, kind: 'service', price: 10 }));
+    assert.equal((await call('POST', '/api/items/import', { items: bulk })).status, 200);
+    const all = (await call('GET', '/api/items?limit=5000')).body;
+    assert.ok(all.length >= 250, `expected the full catalog, got ${all.length}`);
+    assert.ok(all.some((x) => x.sku === 'BULK-249'));
+    assert.equal((await call('GET', '/api/items')).body.length, 200, 'default list stays capped at 200');
+    const appJs = await (await fetch(base + '/app.js')).text();
+    assert.ok(appJs.includes("GET('/items?limit=5000')"), 'POS must request the full catalog');
+  });
+
   await t.test('Parts4Cells integration is always on and cannot be disabled', async () => {
     await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2 });
     await call('PUT', '/api/settings', { p4c_enabled: false, p4c_search_url: 'https://other.example/?q={query}' });
