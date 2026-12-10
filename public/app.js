@@ -665,7 +665,6 @@ function ticketReceiptHTML(t, S, trackUrl) {
     ${row('Échéance', d(t.due_date))}
     ${Object.entries(t.custom || {}).map(([k, v]) => row(esc(k), esc(v))).join('')}
     ${sep}
-    <div>Suivi : ${esc(trackUrl)}</div>
     ${S.terms ? `<div class="r-terms">${esc(S.terms)}</div>` : ''}
     <div class="r-center">Signature : ______________________</div>
     ${sep}
