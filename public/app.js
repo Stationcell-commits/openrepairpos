@@ -281,6 +281,18 @@ function editCustomer(c, done, prefill = '') {
   $('#cf', m).onsubmit = act(async (e) => { const r = c ? await PUT('/customers/' + c.id, form(e.target)) : await POST('/customers', form(e.target)); closeModal(); done(r); });
 }
 
+// Does a repair-price row match the device typed in the ticket form? Every
+// word the user typed (brand + model) must appear in the row's brand/model,
+// ignoring case and accents; one-letter words are ignored. An empty query
+// matches everything, so the full list shows until the user starts typing.
+function priceMatchesDevice(p, q) {
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = norm(q).split(/\s+/).filter((w) => w.length > 1);
+  if (!words.length) return true;
+  const hay = norm(`${p.brand} ${p.model}`);
+  return words.every((w) => hay.includes(w));
+}
+
 async function pageNewTicket(el) {
   const [users, prices] = await Promise.all([GET('/users'), GET('/prices')]);
   let customer = null;
@@ -295,7 +307,7 @@ async function pageNewTicket(el) {
       <datalist id="brands">${['Apple', 'Samsung', 'Google', 'Motorola', 'OnePlus', 'LG', 'Huawei', 'Xiaomi', 'Dell', 'HP', 'Lenovo'].map((b) => `<option value="${b}">`).join('')}</datalist>
       ${(S.ticket_custom_fields || []).length ? `<div class="grid g3">${customInputs()}</div>` : ''}
       ${field('Problem described by customer', '<textarea name="issue" required></textarea>')}
-      ${prices.length ? field('Quick pick from price list', `<select id="pp"><option value="">—</option>${prices.map((p) => `<option value="${p.id}">${esc(p.brand)} ${esc(p.model)} – ${esc(p.repair)} (${money(p.price)})</option>`).join('')}</select>`) : ''}
+      ${prices.length ? field('Quick pick from price list', `<select id="pp"><option value="">—</option></select><div class="small muted" id="ppcount"></div>`) : ''}
     </div>
     <div class="card"><h2>Pre-repair checklist</h2><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></div>
   </div><div class="grid">
@@ -322,6 +334,22 @@ async function pageNewTicket(el) {
     if (rt) f.repair_type.value = rt;
     if (!f.issue.value) f.issue.value = p.repair; f.dataset.priceItem = p.item_id || ''; f.dataset.priceDesc = `${p.repair} – ${p.brand} ${p.model}`; f.dataset.price = p.price;
   };
+  // Narrow the quick pick to the device typed above: with hundreds of prices
+  // in the list, scrolling the whole dropdown to find one model is unusable.
+  // The list rebuilds live as the brand or model is typed; a picked price
+  // that no longer matches the typed device is cleared with the selection.
+  const tf = $('#tf');
+  const refreshPrices = () => {
+    const pp = $('#pp'); if (!pp) return;
+    const q = `${tf.brand.value} ${tf.model.value}`.trim();
+    const prev = pp.value;
+    const list = prices.filter((p) => priceMatchesDevice(p, q));
+    pp.innerHTML = `<option value="">—</option>` + list.map((p) => `<option value="${p.id}">${esc(p.brand)} ${esc(p.model)} – ${esc(p.repair)} (${money(p.price)})</option>`).join('');
+    const count = $('#ppcount'); if (count) count.textContent = list.length === prices.length ? `${prices.length} prices — type a brand or model above to narrow down` : (list.length ? `${list.length} price${list.length === 1 ? '' : 's'} for ${q}` : `No prices for ${q}`);
+    if (list.some((p) => p.id == prev)) pp.value = prev;
+    else { pp.value = ''; delete tf.dataset.price; delete tf.dataset.priceItem; delete tf.dataset.priceDesc; }
+  };
+  if ($('#pp')) { tf.brand.oninput = refreshPrices; tf.model.oninput = refreshPrices; refreshPrices(); }
   $('#tf').onsubmit = act(async (e) => {
     if (!customer) throw new Error('Pick or create a customer first');
     const f = form(e.target);
