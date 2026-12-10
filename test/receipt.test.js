@@ -286,3 +286,34 @@ test('POS has a manual item entry for products not in inventory yet', () => {
   assert.ok(src.includes('cart.push({ description, qty: 1, unit_price: price, taxable: 1 })'), 'a manual line must enter the cart with a description and price and no inventory item');
   assert.ok(src.includes('add a manual item'), 'the empty cart hint must mention the manual item');
 });
+
+test('reports period shortcuts compute the right ranges in the shop time zone', () => {
+  const reportRange = new Function(`${extractFunction('reportRange')}\nreturn reportRange;`)();
+  const tzToday = new Function(`${extractFunction('tzToday')}\nreturn tzToday;`)();
+  // Reference day: Thursday 2026-12-10.
+  const ref = '2026-12-10';
+  assert.deepEqual(reportRange(ref, 'today'), { from: '2026-12-10', to: '2026-12-10' }, 'Today is just today');
+  assert.deepEqual(reportRange(ref, 'yesterday'), { from: '2026-12-09', to: '2026-12-09' }, 'Yesterday is just yesterday');
+  assert.deepEqual(reportRange(ref, 'last7'), { from: '2026-12-04', to: '2026-12-10' }, 'Last 7 days covers 7 days ending today');
+  assert.deepEqual(reportRange(ref, 'month'), { from: '2026-12-01', to: '2026-12-10' }, 'This month starts on the 1st');
+  assert.deepEqual(reportRange(ref, 'last30'), { from: '2026-11-11', to: '2026-12-10' }, '30 days is the server default range');
+  // Month start: This month is just today, Yesterday crosses into November.
+  assert.deepEqual(reportRange('2026-12-01', 'month'), { from: '2026-12-01', to: '2026-12-01' }, 'This month on the 1st is just the 1st');
+  assert.deepEqual(reportRange('2026-12-01', 'yesterday'), { from: '2026-11-30', to: '2026-11-30' }, 'Yesterday on the 1st is the last day of the previous month');
+  assert.deepEqual(reportRange('2026-12-01', 'last7'), { from: '2026-11-25', to: '2026-12-01' }, 'Last 7 days on the 1st crosses the month');
+  // Year boundary.
+  assert.deepEqual(reportRange('2027-01-01', 'yesterday'), { from: '2026-12-31', to: '2026-12-31' }, 'Yesterday on New Year\'s Day is December 31');
+  assert.deepEqual(reportRange('2026-03-01', 'yesterday'), { from: '2026-02-28', to: '2026-02-28' }, '2026 is not a leap year, so March 1 follows February 28');
+  // "Today" in the shop's time zone, not the browser's: 03:00 UTC is still
+  // the previous evening in Toronto (UTC-5 in December).
+  assert.equal(tzToday(new Date('2026-12-10T03:00:00Z'), 'America/Toronto'), '2026-12-09', 'early UTC hours are still yesterday in Toronto');
+  assert.equal(tzToday(new Date('2026-12-10T12:00:00Z'), 'America/Toronto'), '2026-12-10', 'midday UTC is today in Toronto');
+  // The Reports page must render the five shortcuts, mark the active one and
+  // navigate with the computed range, exactly like Apply.
+  assert.ok(src.includes('id="rr"'), 'the Reports page must have a shortcut row');
+  assert.ok(src.includes("[['today', 'Today'], ['yesterday', 'Yesterday'], ['last7', 'Last 7 days'], ['month', 'This month'], ['last30', '30 days']]"), 'the Reports page must define the five shortcuts');
+  assert.ok(src.includes("reportRange(todayStr, b.dataset.range)"), 'shortcuts must use the range helper');
+  assert.ok(src.includes("location.hash = '#/reports?from=' + range.from + '&to=' + range.to"), 'a shortcut must navigate like Apply');
+  assert.ok(src.includes("b.classList.add('on')"), 'the shortcut matching the shown range must be marked active');
+  assert.ok(src.includes('tzToday(new Date(), S.timezone)'), 'today must come from the shop time zone');
+});
