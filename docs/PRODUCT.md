@@ -106,7 +106,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - **Website bookings:** the shop website sends its booking form straight to the shop: a public `POST /api/book` (no login) that takes name, phone, date/time and repair, books 30 minutes with source `web`, and shows in the planner and on the dashboard. It only accepts shop hours (10:00–18:30, today or later), at most 5 bookings per IP per hour, and only from the shop's own site (`stationcell.ca`, `stationcell.pages.dev`, localhost for testing).
 
 ### Reports
-- Revenue, gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value.
+- Revenue, gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value (total and broken down by category: items, units and cost value per category, matching the POS section names).
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.
 - **Technicians:** tickets closed, hours logged, revenue, profit, revenue per hour, commission.
