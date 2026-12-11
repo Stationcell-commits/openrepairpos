@@ -974,7 +974,27 @@ function report({ from, to } = {}) {
     by_technician: byTechnician(f, t, s),
     low_stock: searchItems({ low: true, limit: 20 }).length,
     inventory_value: money(get("SELECT COALESCE(SUM(MAX(stock,0) * cost),0) AS v FROM items WHERE active = 1 AND kind <> 'service'").v),
+    inventory_by_category: inventoryByCategory(s.pos_sections),
   };
+}
+
+// Inventory cost value split by category. Categories match the POS section
+// names ignoring case and accents; an empty category is "Uncategorized".
+function inventoryByCategory(sections = []) {
+  const sectionName = new Map(sections.map((name) => [normalizeSection(name), name]));
+  const groups = new Map();
+  for (const it of all("SELECT category, stock, cost FROM items WHERE active = 1 AND kind <> 'service'")) {
+    const name = (it.category || '').trim();
+    const key = normalizeSection(name);
+    const g = groups.get(key) || { category: sectionName.get(key) || name || 'Uncategorized', items: 0, units: 0, value: 0 };
+    g.items += 1;
+    g.units += Math.max(it.stock, 0);
+    g.value += Math.max(it.stock, 0) * it.cost;
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, value: money(g.value) }))
+    .sort((a, b) => b.value - a.value || a.category.localeCompare(b.category));
 }
 
 // Revenue/cost per invoiced repair. Revenue is before tax, after discount.
