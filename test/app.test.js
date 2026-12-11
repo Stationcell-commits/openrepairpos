@@ -463,4 +463,18 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     }
     assert.equal((await book({ name: 'Web Client', phone: '514-555-0111', starts_at: '2030-06-16T10:00', title: 'iPhone 13 — Écran' })).status, 429);
   });
+
+  await t.test('reports break inventory value down by category', async () => {
+    await call('POST', '/api/items', { name: 'Cat case', category: 'CatTest', cost: 10, price: 20, stock: 4 });
+    await call('POST', '/api/items', { name: 'Cat cable', category: 'cattest', cost: 5, price: 15, stock: 2 });
+    await call('POST', '/api/items', { name: 'Cat other', category: 'CatTestB', cost: 100, price: 150, stock: 1 });
+    const rep = (await call('GET', '/api/reports')).body;
+    // 'CatTest' and 'cattest' are the same category (case ignored).
+    const a = rep.inventory_by_category.find((x) => x.category.toLowerCase() === 'cattest');
+    assert.deepEqual({ items: a.items, units: a.units, value: a.value }, { items: 2, units: 6, value: 50 });
+    const b = rep.inventory_by_category.find((x) => x.category === 'CatTestB');
+    assert.deepEqual({ items: b.items, units: b.units, value: b.value }, { items: 1, units: 1, value: 100 });
+    const sum = rep.inventory_by_category.reduce((s, x) => s + x.value, 0);
+    assert.ok(Math.abs(sum - rep.inventory_value) < 0.01, 'category values add up to the total');
+  });
 });
