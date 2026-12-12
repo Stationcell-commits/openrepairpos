@@ -44,13 +44,38 @@ async function sendEmail(to, subject, text) {
 function message(ticket, s) {
   const device = [ticket.brand, ticket.model].filter(Boolean).join(' ') || 'device';
   const link = s.public_url ? `${s.public_url.replace(/\/$/, '')}/track/${ticket.tracking_code}` : '';
+  // Bilingual (French first, then English) — the shop's customers use both.
   const lines = {
-    'Waiting for approval': `We've diagnosed your ${device} and need your approval to continue.`,
-    'Waiting for parts': `We're waiting on parts for your ${device}. We'll update you as soon as they arrive.`,
-    'Ready for pickup': `Good news — your ${device} is ready for pickup!`,
+    'Waiting for approval': [
+      `On a diagnostiqué votre ${device} et on a besoin de votre accord pour continuer.`,
+      `We've diagnosed your ${device} and need your approval to continue.`,
+    ],
+    'Waiting for parts': [
+      `On attend les pièces pour votre ${device}. On vous avise dès qu'elles arrivent.`,
+      `We're waiting on parts for your ${device}. We'll update you as soon as they arrive.`,
+    ],
+    'Ready for pickup': [
+      `Bonne nouvelle — votre ${device} est prêt à ramasser !`,
+      `Good news — your ${device} is ready for pickup!`,
+    ],
   };
-  const body = `${s.store_name}: ${lines[ticket.status] || `Your ${device} repair status is now "${ticket.status}".`} Ticket ${ticket.number}.${link ? ` Track: ${link}` : ''}${s.store_phone ? ` Questions? ${s.store_phone}` : ''}`;
+  const [fr, en] = lines[ticket.status] || [
+    `Le statut de réparation de votre ${device} est maintenant « ${ticket.status} ».`,
+    `Your ${device} repair status is now "${ticket.status}".`,
+  ];
+  const body = `${s.store_name} : ${fr} / ${en} Ticket ${ticket.number}.${link ? ` Suivi/Track : ${link}` : ''}${s.store_phone ? ` Questions ? ${s.store_phone}` : ''}`;
   return { subject: `${s.store_name} – ${ticket.number}: ${ticket.status}`, body };
+}
+
+// Twilio needs E.164 (+15145550111); the shop types numbers like 514-555-0111.
+function normalizePhone(p) {
+  const raw = String(p || '').trim();
+  if (!raw) return null;
+  if (raw.startsWith('+')) return '+' + raw.slice(1).replace(/\D/g, '');
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 10) return '+1' + digits;
+  if (digits.length === 11 && digits.startsWith('1')) return '+' + digits;
+  return digits ? '+' + digits : null;
 }
 
 async function ticketStatus(ticket, s) {
@@ -62,7 +87,7 @@ async function ticketStatus(ticket, s) {
     const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_SID}/Messages.json`, {
       method: 'POST',
       headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ From: process.env.TWILIO_FROM, To: ticket.customer_phone, Body: body }),
+      body: new URLSearchParams({ From: process.env.TWILIO_FROM, To: normalizePhone(ticket.customer_phone), Body: body }),
     });
     if (!r.ok) throw new Error(`SMS failed (${r.status})`);
     sent.push('sms');
@@ -77,4 +102,4 @@ async function ticketStatus(ticket, s) {
   return sent;
 }
 
-module.exports = { ticketStatus, message, setSmtp, setBackground, background, webhook };
+module.exports = { ticketStatus, message, normalizePhone, setSmtp, setBackground, background, webhook };
