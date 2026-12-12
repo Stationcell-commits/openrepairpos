@@ -73,7 +73,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ### Customer updates
 - Each ticket has a private tracking link. It shows status, progress, estimate, due date and technician updates, with no login. Internal notes and passcodes are never shown.
-- Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
+- Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook. Notification messages are bilingual (French first, then English), and customer phone numbers are normalized to E.164 before sending.
 
 ### Point of sale and invoices
 - Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types). Section buttons filter products by category (editable list in Settings → Store); matching ignores case and accents. The point of sale loads the full item catalog (up to 5000 items) so the search box finds any item, even in a shop with hundreds of priced repairs; the tile grid shows the first 60 matches. The inventory list loads the full catalog the same way.
