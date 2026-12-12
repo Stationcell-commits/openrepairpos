@@ -477,4 +477,21 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const sum = rep.inventory_by_category.reduce((s, x) => s + x.value, 0);
     assert.ok(Math.abs(sum - rep.inventory_value) < 0.01, 'category values add up to the total');
   });
+
+  await t.test('customer notifications are bilingual and phones normalize to E.164', async () => {
+    const { message, normalizePhone } = require('../src/notify');
+    const s = { store_name: 'StationCell', store_phone: '514-347-1878', public_url: 'https://openrepairpos.stationcell.workers.dev' };
+    const tkt = { brand: 'Apple', model: 'iPhone 16', status: 'Waiting for parts', number: 'T-1010', tracking_code: 'abc123' };
+    const { body } = message(tkt, s);
+    assert.ok(body.includes('On attend les pièces pour votre Apple iPhone 16'), body);
+    assert.ok(body.includes("We're waiting on parts for your Apple iPhone 16"), body);
+    assert.ok(body.includes('Suivi/Track : https://openrepairpos.stationcell.workers.dev/track/abc123'), body);
+    const ready = message({ ...tkt, status: 'Ready for pickup' }, s).body;
+    assert.ok(ready.includes('prêt à ramasser') && ready.includes('ready for pickup'), ready);
+    assert.equal(normalizePhone('514-555-0111'), '+15145550111');
+    assert.equal(normalizePhone('(514) 555-0111'), '+15145550111');
+    assert.equal(normalizePhone('1 514 555 0111'), '+15145550111');
+    assert.equal(normalizePhone('+33 6 12 34 56 78'), '+33612345678');
+    assert.equal(normalizePhone(''), null);
+  });
 });
