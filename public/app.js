@@ -522,6 +522,70 @@ function invoiceReceiptHTML(inv, S) {
     <div class="r-center">Scannez pour laisser un avis</div>
     </div>`;
 }
+// --- Send invoice by email / text (pure builders, tested) ---
+// No server email/SMS account is needed: the buttons open the shop's own
+// mail or messaging app with the invoice pre-filled (mailto:/sms: links),
+// addressed to the customer on file when there is one. Messages are
+// bilingual, French first, like the automatic notifications.
+const REVIEW_URL = 'https://g.page/r/CduAfbGO0hauEBM/review';
+function invoiceEmailText(inv, S) {
+  const store = S.store_name || 'StationCell';
+  const address = S.store_address || '4535 rue Wellington, Verdun, Montréal, QC H4G 1W8';
+  const phone = S.store_phone || '514-347-1878';
+  const taxLines = (fr) => {
+    const lbl = (l) => inv.tax_inclusive ? (fr ? `dont ${l} incluse` : `${l} included`) : l;
+    return (inv.tax2 || 0) > 0
+      ? [`${lbl(S.tax_label || 'TPS')} : ${money(inv.tax1)}`, `${lbl(S.tax_label_2 || 'TVQ')} : ${money(inv.tax2)}`]
+      : [`${lbl(S.tax_label || (fr ? 'Taxe' : 'Tax'))} : ${money(inv.tax)}`];
+  };
+  const warranty = Number(inv.warranty_days) > 0
+    ? (Number(inv.warranty_days) >= 36500
+      ? ['Garantie : à vie (pièces et main-d’œuvre)', 'Warranty: lifetime (parts and labor)']
+      : [`Garantie : ${inv.warranty_days} jours (pièces et main-d’œuvre)`, `Warranty: ${inv.warranty_days} days (parts and labor)`])
+    : null;
+  const block = (fr) => [
+    fr ? `Merci de votre visite chez ${store} !` : `Thank you for visiting ${store}!`,
+    '',
+    `${fr ? 'Facture' : 'Invoice'} ${inv.number} — ${dt(inv.created_at)}`,
+    ...inv.lines.map((l) => `- ${l.description} : ${l.qty} x ${money(l.unit_price)} = ${money(l.qty * l.unit_price)}`),
+    `${fr ? 'Sous-total' : 'Subtotal'} : ${money(inv.subtotal)}`,
+    ...(inv.discount ? [`${fr ? 'Rabais' : 'Discount'} : −${money(inv.discount)}`] : []),
+    ...taxLines(fr),
+    `Total : ${money(inv.total)}`,
+    `${fr ? 'Payé' : 'Paid'} : ${money(inv.paid)}`,
+    ...(inv.balance > 0 ? [`${fr ? 'Solde' : 'Balance'} : ${money(inv.balance)}`] : []),
+    ...(warranty ? [warranty[fr ? 0 : 1]] : []),
+    '',
+    `${store} — ${address} — ${phone}`,
+    fr ? `Laissez-nous un avis : ${REVIEW_URL}` : `Leave us a review: ${REVIEW_URL}`,
+  ].join('\n');
+  return { subject: `${store} — Facture ${inv.number}`, body: `${block(true)}\n\n---\n\n${block(false)}` };
+}
+function invoiceSmsText(inv, S) {
+  const store = S.store_name || 'StationCell';
+  const balance = inv.balance > 0 ? ` Solde/Balance : ${money(inv.balance)}.` : '';
+  return `${store} — Facture/Invoice ${inv.number} : total ${money(inv.total)}.${balance} Merci ! Thank you! Avis/Review : ${REVIEW_URL}`;
+}
+// Normalize a customer phone for an sms: link: keep a leading +, add the
+// North American +1 to a bare 10-digit number, drop other punctuation.
+function smsPhone(phone) {
+  const raw = String(phone || '').trim();
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (raw.startsWith('+')) return '+' + digits;
+  if (digits.length === 10) return '+1' + digits;
+  if (digits.length === 11 && digits.startsWith('1')) return '+' + digits;
+  return digits;
+}
+function invoiceMailto(inv, S) {
+  const { subject, body } = invoiceEmailText(inv, S);
+  const to = String(inv.customer_email || '').trim();
+  return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+function invoiceSmsLink(inv, S) {
+  // "?&body=" is the form both iOS and Android messaging apps accept.
+  return `sms:${smsPhone(inv.customer_phone)}?&body=${encodeURIComponent(invoiceSmsText(inv, S))}`;
+}
 // Minimal QR encoder: byte mode, error correction level M, versions 1-6.
 // A tracking URL is about 60 bytes, so version 4 usually fits. Returns null
 // when the text is too long for version 6. Verified against the segno
@@ -999,7 +1063,7 @@ async function pageInvoice(el, id) {
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   const receiptDoc = () => invoiceReceiptHTML(i, S);
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
