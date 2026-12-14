@@ -279,6 +279,14 @@ test('appointment rows badge website and AI bookings', () => {
   assert.ok(src.includes('apptSourcePill(a.source)'), 'the planner must use the badge helper');
 });
 
+test('lifetime warranty displays as lifetime, not a day count', () => {
+  const warrantyLabel = new Function(`${extractFunction('warrantyLabel')}\nreturn warrantyLabel;`)();
+  assert.equal(warrantyLabel(36500), 'lifetime', '36500 days is the lifetime sentinel');
+  assert.equal(warrantyLabel(90), '90 days', 'ordinary warranties keep their day count');
+  assert.ok(src.includes('warrantyLabel(t.warranty_days)'), 'the ticket page must use the label helper');
+  assert.ok(src.includes('warrantyLabel(i.warranty_days)'), 'the invoice page must use the label helper');
+});
+
 test('POS has a manual item entry for products not in inventory yet', () => {
   assert.ok(src.includes('id="mdesc"'), 'POS must have a manual description field');
   assert.ok(src.includes('id="mprice"'), 'POS must have a manual price field');
