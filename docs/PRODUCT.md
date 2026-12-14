@@ -66,7 +66,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Parts and labor lines. Parts come out of stock when added and go back when removed.
 - **Deposits** taken at check-in or later. They're applied to the invoice automatically. Any excess becomes store credit.
 - **Job timer:** start/stop per technician, plus manual time entries.
-- Warranty days per ticket.
+- Warranty days per ticket. A lifetime warranty (e.g. premium screens) is stored as 36500 days and displayed as "lifetime" on the ticket and invoice instead of a day count.
 - Customer signature on the shop's terms, collected on screen by mouse, finger or pen.
 - Printable bench label and drop-off receipt.
 - Once a ticket is invoiced, its parts and labor are locked. Voiding the invoice unlocks them.
