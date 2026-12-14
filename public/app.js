@@ -40,6 +40,12 @@ function reportRange(todayStr, shortcut) {
     default: return { from: shift(-29), to: todayStr };
   }
 }
+// Warranty display: a lifetime warranty is stored as a very large day
+// count (36500) so no schema change is needed; it reads "lifetime"
+// instead of a day count. Pure, so it is unit-tested.
+function warrantyLabel(days) {
+  return Number(days) >= 36500 ? 'lifetime' : `${days} days`;
+}
 const isRole = (r) => ({ tech: 1, manager: 2, admin: 3 }[ME?.role] >= { tech: 1, manager: 2, admin: 3 }[r]);
 
 async function api(method, url, body) {
@@ -429,7 +435,7 @@ async function pageTicket(el, id) {
     <div class="card"><h2>Customer</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
       <div class="hr"></div><h3>Tracking link</h3><div class="code">${esc(trackUrl)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="copy">Copy</button><a class="btn sm" target="_blank" href="${esc(trackUrl)}">Open</a></div></div>
     <div class="card"><h2>Terms & signature</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="signature"><div class="small muted">Accepted ${dt(t.terms_accepted_at)}</div>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Collect signature</button>`}</div>
-    <div class="card small muted">Created ${dt(t.created_at)}<br>Updated ${dt(t.updated_at)}<br>Warranty ${esc(t.warranty_days)} days</div>
+    <div class="card small muted">Created ${dt(t.created_at)}<br>Updated ${dt(t.updated_at)}<br>Warranty ${esc(warrantyLabel(t.warranty_days))}</div>
   </div></div>`;
   const reload = () => pageTicket(el, id);
   const upd = (patch) => act(async () => { await PUT('/tickets/' + t.id, patch()); toast('Saved'); reload(); });
@@ -988,7 +994,7 @@ async function pageInvoice(el, id) {
     ? `<tr><td>${esc(taxLbl(S.tax_label || 'Tax 1'))}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(taxLbl(S.tax_label_2 || 'Tax 2'))}</td><td class="right">${money(i.tax2)}</td></tr>`
     : `<tr><td>${esc(i.tax_inclusive ? taxLbl(S.tax_label || 'Tax') : 'Tax')}</td><td class="right">${money(i.tax)}</td></tr>`;
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
-    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(i.warranty_days)} days` : ''}</p>
+    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
