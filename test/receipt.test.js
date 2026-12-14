@@ -112,12 +112,18 @@ function loadBuilders() {
     extractFunction('qrSVG'),
     extractFunction('invoiceReceiptHTML'),
     extractFunction('ticketReceiptHTML'),
-    'return { esc, money, dt, d, qrMatrix, qrSVG, invoiceReceiptHTML, ticketReceiptHTML };',
+    extractLine('const REVIEW_URL = '),
+    extractFunction('invoiceEmailText'),
+    extractFunction('invoiceSmsText'),
+    extractFunction('smsPhone'),
+    extractFunction('invoiceMailto'),
+    extractFunction('invoiceSmsLink'),
+    'return { esc, money, dt, d, qrMatrix, qrSVG, invoiceReceiptHTML, ticketReceiptHTML, invoiceEmailText, invoiceSmsText, smsPhone, invoiceMailto, invoiceSmsLink };',
   ].join('\n');
   return new Function(code)(); // eslint-disable-line no-new-func
 }
 
-const { money, qrMatrix, qrSVG, invoiceReceiptHTML, ticketReceiptHTML } = loadBuilders();
+const { money, qrMatrix, qrSVG, invoiceReceiptHTML, ticketReceiptHTML, invoiceEmailText, invoiceSmsText, smsPhone, invoiceMailto, invoiceSmsLink } = loadBuilders();
 
 const lines = [
   { description: 'Tempered glass écran — iPhone 18 Pro Max', qty: 1, unit_price: 15, taxable: 1 },
@@ -324,4 +330,52 @@ test('reports period shortcuts compute the right ranges in the shop time zone', 
   assert.ok(src.includes("location.hash = '#/reports?from=' + range.from + '&to=' + range.to"), 'a shortcut must navigate like Apply');
   assert.ok(src.includes("b.classList.add('on')"), 'the shortcut matching the shown range must be marked active');
   assert.ok(src.includes('tzToday(new Date(), S.timezone)'), 'today must come from the shop time zone');
+});
+
+test('invoice can be sent by email and text from the invoice page', () => {
+  const inv = {
+    number: 'INV-1010', status: 'partial', created_at: '2026-12-14 14:30:00',
+    customer_name: 'Marie Tremblay', customer_phone: '(514) 555-1234', customer_email: 'marie@example.com',
+    ticket_number: 'T-1005', warranty_days: 36500,
+    lines: [{ description: 'Écran premium — iPhone 13', qty: 1, unit_price: 149.99, taxable: 1 }],
+    subtotal: 149.99, discount: 0, tax1: 7.5, tax2: 14.96, tax: 22.46,
+    total: 172.45, paid: 100, balance: 72.45, tax_inclusive: 0,
+    payments: [{ method: 'cash', amount: 100 }],
+  };
+  const { subject, body } = invoiceEmailText(inv, S);
+  assert.equal(subject, 'Stationcell — Facture INV-1010');
+  // French first, then English, with lines, both taxes and the balance.
+  assert.ok(body.indexOf('Merci de votre visite') < body.indexOf('Thank you for visiting'), 'French block comes first');
+  assert.ok(body.includes('- Écran premium — iPhone 13 : 1 x ' + money(149.99)), 'line with description and amount');
+  assert.ok(body.includes('Sous-total : ' + money(149.99)), 'subtotal');
+  assert.ok(body.includes('TPS : ' + money(7.5)) && body.includes('TVQ : ' + money(14.96)), 'TPS and TVQ');
+  assert.ok(body.includes('Total : ' + money(172.45)) && body.includes('Payé : ' + money(100)), 'total and paid');
+  assert.ok(body.includes('Solde : ' + money(72.45)) && body.includes('Balance : ' + money(72.45)), 'balance in both languages');
+  assert.ok(body.includes('Garantie : à vie') && body.includes('Warranty: lifetime'), 'lifetime warranty');
+  assert.ok(body.includes('4535 rue Wellington') && body.includes('+1 514-347-1878'), 'shop address and phone');
+  assert.ok(body.includes('https://g.page/r/CduAfbGO0hauEBM/review'), 'Google review link');
+  // mailto: addressed to the customer, subject/body fully encoded.
+  const mailto = invoiceMailto(inv, S);
+  assert.ok(mailto.startsWith('mailto:marie@example.com?subject='), 'mailto goes to the customer on file');
+  assert.ok(!/[\s]/.test(mailto), 'mailto must not contain raw spaces or newlines');
+  assert.equal(decodeURIComponent(mailto.split('&body=')[1]), body, 'encoded body round-trips');
+  // SMS: short, bilingual, phone normalized to +1.
+  assert.equal(smsPhone('(514) 555-1234'), '+15145551234');
+  assert.equal(smsPhone('1-514-555-1234'), '+15145551234');
+  assert.equal(smsPhone('+33 6 12 34 56 78'), '+33612345678');
+  assert.equal(smsPhone(''), '');
+  const sms = invoiceSmsText(inv, S);
+  assert.ok(sms.includes('INV-1010') && sms.includes(money(172.45)) && sms.includes(money(72.45)), 'SMS has number, total, balance');
+  assert.ok(sms.includes('https://g.page/r/CduAfbGO0hauEBM/review'), 'SMS has the review link');
+  assert.ok(sms.length <= 320, 'SMS stays short');
+  assert.ok(invoiceSmsLink(inv, S).startsWith('sms:+15145551234?&body='), 'sms link to the normalized number');
+  // Walk-in with no contact on file: buttons still work, recipient empty.
+  const walkIn = { ...inv, customer_email: '', customer_phone: '', balance: 0, paid: 172.45, warranty_days: null };
+  assert.ok(invoiceMailto(walkIn, S).startsWith('mailto:?subject='), 'empty email recipient is allowed');
+  assert.ok(invoiceSmsLink(walkIn, S).startsWith('sms:?&body='), 'empty SMS recipient is allowed');
+  assert.ok(!invoiceSmsText(walkIn, S).includes('Solde'), 'no balance line when paid in full');
+  assert.ok(!invoiceEmailText(walkIn, S).body.includes('Garantie'), 'no warranty line without a ticket warranty');
+  // The invoice page renders both buttons, hrefs escaped, no inline handlers.
+  assert.ok(src.includes('Envoyer par courriel') && src.includes('Envoyer par SMS'), 'invoice page has both send buttons');
+  assert.ok(src.includes('href="${esc(invoiceMailto(i, S))}"') && src.includes('href="${esc(invoiceSmsLink(i, S))}"'), 'button hrefs are escaped');
 });
