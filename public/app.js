@@ -851,14 +851,14 @@ function editItem(i, done) {
     ${field('Name', inp('name', i?.name, 'required autofocus'))}${field('Type', sel('kind', [['part', 'Part'], ['product', 'Retail product'], ['service', 'Service / labor']], i?.kind || 'part'))}
     ${field('SKU (blank = auto)', inp('sku', i?.sku))}${field('Barcode', inp('barcode', i?.barcode))}
     ${field('Category', inp('category', i?.category, 'list="cats"'))}${field('Supplier', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
-    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
+    ${field('Supplier SKU', inp('supplier_sku', i?.supplier_sku))}${field('Lien du produit (fournisseur)', inp('supplier_url', i?.supplier_url, 'type="url" placeholder="https://www.mobilesentrix.ca/…"'))}${field('Low-stock level', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
     ${field('Cost', inp('cost', i?.cost ?? '', 'type="number" step="0.01"'))}${field('Price', inp('price', i?.price ?? '', 'type="number" step="0.01"'))}
     ${i ? '' : field('Opening stock', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Taxable</label></div>
-    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="cats">${(S.pos_sections || []).map((x) => `<option value="${esc(x)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
+    </div><datalist id="sup"><option value="MobileSentrix"><option value="MTech">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><datalist id="cats">${(S.pos_sections || []).map((x) => `<option value="${esc(x)}">`).join('')}</datalist><button class="btn primary">Save</button></form>`);
   $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 const importItems = (reload) => () => {
-  const m = modal(`<h2>Import items from CSV</h2><p class="small muted">Columns (header row required): name, sku, category, kind, cost, price, stock, min_stock, supplier, supplier_sku, barcode</p><input type="file" id="file" accept=".csv,text/csv"><div id="prev" class="small muted" style="margin:8px 0"></div><button class="btn primary" id="go" disabled>Import</button>`);
+  const m = modal(`<h2>Import items from CSV</h2><p class="small muted">Columns (header row required): name, sku, category, kind, cost, price, stock, min_stock, supplier, supplier_sku, supplier_url, barcode</p><input type="file" id="file" accept=".csv,text/csv"><div id="prev" class="small muted" style="margin:8px 0"></div><button class="btn primary" id="go" disabled>Import</button>`);
   let items = [];
   $('#file', m).onchange = async (e) => {
     const text = await e.target.files[0].text();
@@ -895,7 +895,7 @@ async function pageItem(el, id) {
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Price</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Cost</div></div>
     <div class="card stat"><div class="n">${i.price ? Math.round(((i.price - i.cost) / i.price) * 100) : 0}%</div><div class="l">Margin</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Stock history</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(m.reason)} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">No movements.</div>'}</div>
-  <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
+  <div class="card"><h2>Details</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Barcode</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Category</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Supplier</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr>${i.supplier_url ? `<tr><td class="muted">Lien du produit</td><td><a target="_blank" rel="noopener" href="${esc(i.supplier_url)}">Ouvrir chez le fournisseur ↗</a></td></tr>` : ''}<tr><td class="muted">Taxable</td><td>${i.taxable ? 'Yes' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Serials / IMEIs</h3>${i.serials.map((s) => `<span class="pill mono">${esc(s.serial)}</span>`).join(' ')}` : ''}</div></div>`;
   if (!$('#edit')) return;
   $('#edit').onclick = () => editItem(i, () => pageItem(el, id));
@@ -1107,29 +1107,23 @@ async function pageInvoice(el, id) {
 
 // ------------------------------------------------------------------ purchase orders + Parts4Cells
 async function pagePOs(el) {
-  const [pos, reorder, ms] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list'), GET('/suppliers/mobilesentrix/status').catch(() => ({ connected: false }))]);
+  const [pos, reorder] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list')]);
   el.innerHTML = pageTop('Purchase orders', '<button class="btn primary" id="new">+ New PO</button>') + `
   ${reorder.length || S.p4c_enabled ? `<div class="card ${S.p4c_enabled ? 'p4c' : ''}" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${S.p4c_enabled ? 'Reorder from Parts4Cells' : 'Reorder low-stock parts'}</h2><div class="small muted">${reorder.length} item${reorder.length === 1 ? '' : 's'} at or below the low-stock level.${S.p4c_enabled ? ' Wholesale phone parts, shipped from Houston, TX.' : ''}</div></div>
     ${reorder.length ? '<div class="row"><button class="btn" id="csv">Download order list</button><button class="btn primary" id="mkpo">Create PO for all</button></div>' : ''}</div>
     ${reorder.length ? `<table style="margin-top:10px"><tr><th>Item</th><th class="right">Stock</th><th class="right">Suggested qty</th><th></th></tr>${reorder.map((r) => `<tr><td>${esc(r.name)}<div class="small muted mono">${esc(r.supplier_sku || r.sku)}</div></td><td class="right">${r.stock} / ${r.min_stock}</td><td class="right"><b>${r.suggested_qty}</b></td><td class="right">${r.parts4cells_url ? `<a class="btn sm" target="_blank" rel="noopener" href="${esc(r.parts4cells_url)}">Find on Parts4Cells ↗</a>` : esc(r.supplier || '')}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
   <div class="card" style="margin-bottom:14px"><h2>Trouver chez le fournisseur</h2>
-    <div class="row"><input class="grow" id="msq" placeholder="MobileSentrix: écran iPhone 13, SKU…"><button class="btn primary" id="msgo">Chercher MobileSentrix</button><a class="btn" id="mtech" target="_blank" rel="noopener" href="https://mtech-ecom.kyo.digital/">Chercher chez MTech ↗</a></div>
-    <div class="small muted" style="margin-top:6px">${ms.connected ? 'MobileSentrix connecté : prix et stock de ton compte. Ajouter au panier ne commande rien; tu paies sur MobileSentrix, puis importe le numéro de commande ici.' : 'MobileSentrix non connecté : un admin peut le connecter dans Settings → Suppliers. MTech n\'a pas d\'API publique, le bouton ouvre leur site.'}</div>
-    <div id="msr" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:10px"><input id="msorder" placeholder="N° de commande MobileSentrix (numérique)" style="width:280px"><button class="btn" id="msimport">Importer la commande en PO</button></div>
-    <div class="small muted">L'import crée un bon de commande « ordered »; le stock bouge seulement à la réception.</div></div>
+    <div class="row"><input class="grow" id="supq" placeholder="Produit cherché : écran iPhone 13, SKU…"><a class="btn primary" id="mslink" target="_blank" rel="noopener" href="https://www.mobilesentrix.ca/catalogsearch/result/?q=">Chercher MobileSentrix ↗</a><a class="btn" id="mtech" target="_blank" rel="noopener" href="https://mtech-ecom.kyo.digital/">Chercher chez MTech ↗</a></div>
+    <div class="small muted" style="margin-top:6px">Les boutons ouvrent la recherche du produit sur le site du fournisseur (tu te connectes là-bas avec ton compte). Astuce : colle ensuite le lien de la page du produit dans le champ « Lien du produit » de l'article, il réapparaîtra ici sur le bon de commande.</div></div>
   <div class="card">${pos.length ? `<table><tr><th>PO</th><th>Supplier</th><th>Status</th><th>Created</th><th class="right">Lines</th><th class="right">Total</th></tr>${pos.map((p) => `<tr class="click" data-href="#/purchase-orders/${p.id}"><td class="mono">${esc(p.number)}</td><td>${esc(p.supplier)}</td><td>${statusPill(p.status)}</td><td>${d(p.created_at)}</td><td class="right">${p.line_count}</td><td class="right">${money(p.total)}</td></tr>`).join('')}</table>` : '<div class="empty">No purchase orders yet.</div>'}</div>`;
   bindRows(el);
-  const msSearch = async () => {
-    const q = $('#msq').value.trim(); if (!q) return;
-    $('#mtech').href = 'https://mtech-ecom.kyo.digital/?s=' + encodeURIComponent(q);
-    const rows = await GET('/suppliers/mobilesentrix/search?q=' + encodeURIComponent(q));
-    $('#msr').innerHTML = rows.length ? `<table><tr><th>Produit MobileSentrix</th><th>SKU</th><th class="right">Prix</th><th class="right">Stock</th><th style="width:80px">Qté</th><th></th></tr>${rows.map((r, i) => `<tr><td>${esc(r.name)}</td><td class="mono">${esc(r.sku)}</td><td class="right">${money(r.price)}</td><td class="right">${r.stock == null ? (r.in_stock ? 'En stock' : '—') : r.stock}</td><td><input type="number" min="1" value="1" data-msqty="${i}"></td><td class="right"><button class="btn sm primary" data-mscart="${i}">Ajouter au panier</button></td></tr>`).join('')}</table>` : '<div class="muted small">Aucun produit trouvé chez MobileSentrix.</div>';
-    $$('[data-mscart]').forEach((b) => (b.onclick = act(async () => { const r = rows[Number(b.dataset.mscart)]; const out = await POST('/suppliers/mobilesentrix/cart', { product_id: r.product_id, sku: r.sku, qty: Number($(`[data-msqty="${b.dataset.mscart}"]`).value) || 1 }); toast('Ajouté au panier MobileSentrix'); window.open(out.cart_url, '_blank', 'noopener'); })));
+  const supLinks = () => {
+    const q = encodeURIComponent($('#supq').value.trim());
+    $('#mslink').href = 'https://www.mobilesentrix.ca/catalogsearch/result/?q=' + q;
+    $('#mtech').href = 'https://mtech-ecom.kyo.digital/?s=' + q;
   };
-  $('#msgo').onclick = act(msSearch);
-  $('#msq').onkeydown = (e) => { if (e.key === 'Enter') act(msSearch)(); };
-  $('#msimport').onclick = act(async () => { const po = await POST('/suppliers/mobilesentrix/import-order', { order_id: $('#msorder').value.trim() }); toast(po.already_imported ? 'Commande déjà importée' : 'Commande importée en PO'); location.hash = '#/purchase-orders/' + po.id; });
+  $('#supq').oninput = supLinks;
+  $('#supq').onkeydown = (e) => { if (e.key === 'Enter') { supLinks(); window.open($('#mslink').href, '_blank', 'noopener'); } };
   if ($('#csv')) $('#csv').onclick = () => {
     const csv = [`name,sku,supplier_sku,in_stock,order_qty${S.p4c_enabled ? ',parts4cells_link' : ''}`, ...reorder.map((r) => [r.name, r.sku, r.supplier_sku, r.stock, r.suggested_qty, ...(S.p4c_enabled ? [r.parts4cells_url] : [])].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${S.p4c_enabled ? 'parts4cells-' : ''}order-${today()}.csv`; a.click();
@@ -1138,7 +1132,7 @@ async function pagePOs(el) {
   $('#new').onclick = async () => {
     const lines = [];
     const all = (await GET('/items')).filter((i) => i.kind !== 'service');
-    const m = modal(`<h2>New purchase order</h2>${field('Supplier', inp('supplier', S.p4c_enabled ? 'Parts4Cells' : '', 'id="sup" list="sup2" placeholder="Supplier name"'))}<datalist id="sup2">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist>
+    const m = modal(`<h2>New purchase order</h2>${field('Supplier', inp('supplier', S.p4c_enabled ? 'Parts4Cells' : '', 'id="sup" list="sup2" placeholder="Supplier name"'))}<datalist id="sup2"><option value="MobileSentrix"><option value="MTech">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist>
       <div class="row"><input class="grow" id="iq" placeholder="Search parts to add…"></div><div id="ir"></div><div class="hr"></div><div id="ls"></div>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="save">Create PO</button></div>`, { wide: true });
     const draw = () => {
@@ -1161,7 +1155,7 @@ async function pagePO(el, id) {
   const p = await GET('/purchase-orders/' + id);
   el.innerHTML = pageTop(`PO <span class="mono">${esc(p.number)}</span> ${statusPill(p.status)}`, `${p.status === 'draft' ? '<button class="btn" id="ord">Mark ordered</button>' : ''}${['draft', 'ordered', 'partial'].includes(p.status) ? '<button class="btn primary" id="rcv">Receive</button>' : ''}<button class="btn" id="printdoc">Print</button>`) + `
     <div class="card"><div class="muted">Supplier: <b>${esc(p.supplier)}</b> · Created ${d(p.created_at)}</div>
-    <table style="margin-top:10px"><tr><th>Item</th><th>Supplier SKU</th><th class="right">Ordered</th><th class="right">Received</th><th class="right">Unit cost</th><th class="right">Amount</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="mono">${esc(l.supplier_sku)}</td><td class="right">${l.qty}</td><td class="right">${l.received_qty}</td><td class="right">${money(l.unit_cost)}</td><td class="right">${money(l.qty * l.unit_cost)}</td></tr>`).join('')}
+    <table style="margin-top:10px"><tr><th>Item</th><th>Supplier SKU</th><th class="right">Ordered</th><th class="right">Received</th><th class="right">Unit cost</th><th class="right">Amount</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="mono">${esc(l.supplier_sku)}${l.supplier_url ? ` <a target="_blank" rel="noopener" href="${esc(l.supplier_url)}">Produit ↗</a>` : ''}</td><td class="right">${l.qty}</td><td class="right">${l.received_qty}</td><td class="right">${money(l.unit_cost)}</td><td class="right">${money(l.qty * l.unit_cost)}</td></tr>`).join('')}
     <tr><td colspan="5"><b>Total</b></td><td class="right"><b>${money(p.total)}</b></td></tr></table></div>`;
   if ($('#ord')) $('#ord').onclick = act(async () => { await POST(`/purchase-orders/${id}/status`, { status: 'ordered' }); pagePO(el, id); });
   if ($('#rcv')) $('#rcv').onclick = () => {
@@ -1235,7 +1229,7 @@ async function pageReports(el) {
 
 // ------------------------------------------------------------------ settings
 async function pageSettings(el, tab = 'store') {
-  const tabs = [['store', 'Store'], ['tickets', 'Tickets'], ['users', 'Users'], ['ai', 'AI & API'], ['integrations', 'Webhooks'], ['suppliers', 'Suppliers'], ['parts', 'Parts4Cells']];
+  const tabs = [['store', 'Store'], ['tickets', 'Tickets'], ['users', 'Users'], ['ai', 'AI & API'], ['integrations', 'Webhooks'], ['parts', 'Parts4Cells']];
   el.innerHTML = pageTop('Settings') + `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div><div id="tab"></div>`;
   const t = $('#tab');
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Saved'); });
@@ -1299,23 +1293,6 @@ async function pageSettings(el, tab = 'store') {
       $('#wtest', t).onclick = act(async () => { await POST('/webhooks/test'); toast('Test event sent to saved webhooks'); });
     };
     draw();
-  }
-  if (tab === 'suppliers') {
-    const ms = await GET('/suppliers/mobilesentrix/status');
-    t.innerHTML = `<div class="card"><h2>MobileSentrix</h2>
-      <p>${ms.connected ? '<span class="pill ok">Connecté</span>' : '<span class="pill">Non connecté</span>'} <span class="small muted">Recherche produits, prix/stock du compte, ajout au panier et import de commande en bon de commande (stock à la réception seulement).</span></p>
-      <p class="small">Dans ton compte MobileSentrix, demande l'accès API (page <b>API Consumers</b>, approbation requise), autorise l'application, puis colle ici les 4 valeurs. Elles sont chiffrées sur le serveur et ne sont jamais réaffichées. Ne les envoie jamais par courriel ou clavardage.</p>
-      <form id="msf"><div class="grid g2">
-      ${field('Région', sel('region', [['ca', 'Canada (mobilesentrix.ca)'], ['us', 'États-Unis (mobilesentrix.com)']], ms.region || 'ca'))}
-      ${field('Consumer key', inp('consumer_key', '', 'type="password" autocomplete="off" placeholder="Laisser vide pour garder"'))}
-      ${field('Consumer secret', inp('consumer_secret', '', 'type="password" autocomplete="off" placeholder="Laisser vide pour garder"'))}
-      ${field('Access token', inp('access_token', '', 'type="password" autocomplete="off" placeholder="Laisser vide pour garder"'))}
-      ${field('Access token secret', inp('access_token_secret', '', 'type="password" autocomplete="off" placeholder="Laisser vide pour garder"'))}
-      </div><div class="row"><button class="btn primary">Connecter / mettre à jour</button>${ms.connected && ms.source === 'settings' ? '<button class="btn danger" type="button" id="msdc">Déconnecter</button>' : ''}<a class="btn" href="https://www.mobilesentrix.ca" target="_blank" rel="noopener">Ouvrir MobileSentrix ↗</a></div></form>
-      <p class="small muted">Alternative serveur : variables secrètes Cloudflare MOBILESENTRIX_CONSUMER_KEY, MOBILESENTRIX_CONSUMER_SECRET, MOBILESENTRIX_ACCESS_TOKEN, MOBILESENTRIX_ACCESS_TOKEN_SECRET (et MOBILESENTRIX_REGION=ca). Elles ont priorité sur ce formulaire.</p></div>
-      <div class="card" style="margin-top:14px"><h2>MTech</h2><p class="small">Aucune API publique trouvée : la caisse offre seulement un lien de recherche externe vers MTech depuis Purchase Orders. Aucun identifiant MTech n'est demandé ni conservé.</p><a class="btn" href="https://mtech-ecom.kyo.digital/" target="_blank" rel="noopener">Ouvrir MTech ↗</a></div>`;
-    $('#msf').onsubmit = act(async (e) => { await PUT('/suppliers/mobilesentrix/credentials', form(e.target)); toast('MobileSentrix connecté'); pageSettings(el, 'suppliers'); });
-    if ($('#msdc')) $('#msdc').onclick = act(async () => { if (!confirm('Déconnecter MobileSentrix?')) return; await DEL('/suppliers/mobilesentrix/credentials'); pageSettings(el, 'suppliers'); });
   }
   if (tab === 'parts') {
     t.innerHTML = `<form class="card p4c" id="sf"><h2>Parts4Cells</h2><p>OpenRepairPOS includes reorder links to Parts4Cells, a Houston, Texas wholesaler of phone and tablet replacement parts. Low-stock items get a "Find on Parts4Cells" link and purchase orders suggest Parts4Cells as the supplier. You can still buy from any supplier: just type its name on the purchase order or item.</p>
