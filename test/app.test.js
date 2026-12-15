@@ -232,6 +232,43 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('PUT', '/api/suppliers/mobilesentrix/credentials', {})).status, 404);
   });
 
+  await t.test('ticket part request lands in dedicated Pièces à commander PO; stock only on receipt', async () => {
+    const tk3 = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 14', issue: 'écran cassé' })).body;
+    const r1 = await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: 'Écran iPhone 14 premium', qty: 1, supplier: 'MobileSentrix', supplier_url: 'https://www.mobilesentrix.ca/ecran-14', unit_cost: 95 });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r1.body.po.source, 'ticket_parts');
+    assert.equal(r1.body.po.status, 'draft', 'draft = à commander');
+    assert.equal(r1.body.po.lines[0].ticket_number, tk3.number);
+    assert.equal(r1.body.po.lines[0].customer_name, 'Ana');
+    assert.equal(r1.body.po.lines[0].supplier_url, 'https://www.mobilesentrix.ca/ecran-14');
+    // second request, same supplier: same open PO, new line; other supplier: its own PO
+    const r2 = (await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: 'Batterie iPhone 14', qty: 2, supplier: 'MobileSentrix' })).body;
+    assert.equal(r2.po.id, r1.body.po.id);
+    assert.equal(r2.po.lines.length, 2);
+    const r3 = (await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: 'Port de charge iPhone 14', supplier: 'MTech' })).body;
+    assert.notEqual(r3.po.id, r1.body.po.id);
+    // stock untouched until receipt, then only the received qty enters
+    assert.equal((await call('GET', `/api/items/${r1.body.item_id}`)).body.stock, 0);
+    await call('POST', `/api/purchase-orders/${r1.body.po.id}/status`, { status: 'ordered' });
+    assert.equal((await call('GET', `/api/items/${r1.body.item_id}`)).body.stock, 0, 'ordered does not move stock');
+    const after = (await call('POST', `/api/purchase-orders/${r1.body.po.id}/receive`, { lines: [{ line_id: r1.body.line_id, qty: 1 }] })).body;
+    assert.equal(after.status, 'partial');
+    assert.equal((await call('GET', `/api/items/${r1.body.item_id}`)).body.stock, 1);
+    // a new request after ordering starts a fresh draft PO instead of joining the ordered one
+    const r4 = (await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: 'Caméra iPhone 14', supplier: 'MobileSentrix' })).body;
+    assert.notEqual(r4.po.id, r1.body.po.id);
+    assert.equal(r4.po.status, 'draft');
+    // validation + ticket note
+    assert.equal((await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: '  ' })).status, 400);
+    assert.equal((await call('POST', `/api/tickets/${tk3.id}/part-request`, { name: 'X', supplier_url: 'javascript:alert(1)' })).status, 400);
+    const notes = (await call('GET', `/api/tickets/${tk3.id}`)).body.notes;
+    assert.ok(notes.some((n) => n.body.includes('Pièce à commander : Écran iPhone 14 premium')));
+    // frontend: button on ticket + dedicated section on Purchase Orders
+    const appJs = await (await fetch(base + '/app.js')).text();
+    assert.ok(appJs.includes('Pièce à commander'));
+    assert.ok(appJs.includes('Pièces à commander (tickets)'));
+  });
+
   await t.test('deposits apply to the invoice; repair-type profit, job time and commission show in reports', async () => {
     await call('PUT', '/api/settings', { ticket_custom_fields: ['VIN'], commission_basis: 'profit' });
     const me = (await call('GET', '/api/me')).body;
