@@ -411,7 +411,7 @@ async function pageTicket(el, id) {
       <h3>Pre-repair check</h3><div>${chk(t.pre_checklist)}</div>
       <h3 style="margin-top:10px">Post-repair check</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Record</button></div>
     </div>
-    <div class="card"><div class="row" style="justify-content:space-between"><h2>Parts & labor</h2><div class="row"><button class="btn sm" id="addpart">+ Part</button><button class="btn sm" id="addlabor">+ Labor</button></div></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2>Parts & labor</h2><div class="row"><button class="btn sm" id="addpart">+ Part</button><button class="btn sm" id="addlabor">+ Labor</button><button class="btn sm primary" id="orderpart">Pièce à commander</button></div></div>
       ${t.items.length ? `<table><tr><th>Description</th><th class="right">Qty</th><th class="right">Price</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(i.kind)}</span></td><td class="right">${i.qty}</td><td class="right">${money(i.qty * i.unit_price)}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
         <tr><td colspan="2"><b>Total (before tax)</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td></tr></table>` : `<div class="muted">No parts or labor yet. Estimate: ${money(t.estimate)}</div>`}
     </div>
@@ -450,6 +450,18 @@ async function pageTicket(el, id) {
   $('#addlabor').onclick = () => {
     const m = modal(`<h2>Add labor</h2><form id="lf">${field('Description', inp('description', 'Labor', 'required autofocus'))}${field('Price', inp('unit_price', '', 'type="number" step="0.01" required'))}<button class="btn primary">Add</button></form>`);
     $('#lf', m).onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/items`, { ...form(e.target), kind: 'labor' }); closeModal(); reload(); });
+  };
+  $('#orderpart').onclick = () => {
+    const m = modal(`<h2>Pièce à commander</h2><form id="opf">
+      ${field('Nom de la pièce', inp('name', '', 'required autofocus placeholder="Écran iPhone 13 premium…"'))}
+      <div class="grid g2">${field('Quantité', inp('qty', 1, 'type="number" min="1" step="1" required'))}
+      ${field('Fournisseur', inp('supplier', 'MobileSentrix', 'list="sup3"'))}</div>
+      <datalist id="sup3"><option value="MobileSentrix"><option value="MTech"></datalist>
+      ${field('Lien du produit (optionnel)', inp('supplier_url', '', 'type="url" placeholder="https://www.mobilesentrix.ca/…"'))}
+      ${field('Coût unitaire (optionnel)', inp('unit_cost', '', 'type="number" step="0.01" min="0"'))}
+      <div class="small muted" style="margin-bottom:8px">La pièce part dans la section « Pièces à commander » de Purchase Orders, avec la référence de ce ticket. Le stock entrera seulement à la réception.</div>
+      <button class="btn primary">Ajouter à commander</button></form>`);
+    $('#opf', m).onsubmit = act(async (e) => { const r = await POST(`/tickets/${t.id}/part-request`, form(e.target)); closeModal(); toast('Pièce ajoutée : ' + r.po.number + ' (' + r.po.supplier + ')'); reload(); });
   };
   $('#post').onclick = () => {
     const m = modal(`<h2>Post-repair check</h2><form id="pf"><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="c${i}" ${t.post_checklist[c] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div><div style="margin-top:12px"><button class="btn primary">Save</button></div></form>`);
@@ -1143,11 +1155,17 @@ async function pageInvoice(el, id) {
 
 // ------------------------------------------------------------------ purchase orders + Parts4Cells
 async function pagePOs(el) {
-  const [pos, reorder] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list')]);
+  const [allPos, reorder] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list')]);
+  const ticketPos = allPos.filter((p) => p.source === 'ticket_parts' && !['received', 'cancelled'].includes(p.status));
+  const pos = allPos.filter((p) => p.source !== 'ticket_parts' || ['received', 'cancelled'].includes(p.status));
+  const partStatus = (st) => ({ draft: 'À commander', ordered: 'Commandé', partial: 'Reçu en partie' }[st] || st);
   el.innerHTML = pageTop('Purchase orders', '<button class="btn primary" id="new">+ New PO</button>') + `
   ${reorder.length || S.p4c_enabled ? `<div class="card ${S.p4c_enabled ? 'p4c' : ''}" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${S.p4c_enabled ? 'Reorder from Parts4Cells' : 'Reorder low-stock parts'}</h2><div class="small muted">${reorder.length} item${reorder.length === 1 ? '' : 's'} at or below the low-stock level.${S.p4c_enabled ? ' Wholesale phone parts, shipped from Houston, TX.' : ''}</div></div>
     ${reorder.length ? '<div class="row"><button class="btn" id="csv">Download order list</button><button class="btn primary" id="mkpo">Create PO for all</button></div>' : ''}</div>
     ${reorder.length ? `<table style="margin-top:10px"><tr><th>Item</th><th class="right">Stock</th><th class="right">Suggested qty</th><th></th></tr>${reorder.map((r) => `<tr><td>${esc(r.name)}<div class="small muted mono">${esc(r.supplier_sku || r.sku)}</div></td><td class="right">${r.stock} / ${r.min_stock}</td><td class="right"><b>${r.suggested_qty}</b></td><td class="right">${r.parts4cells_url ? `<a class="btn sm" target="_blank" rel="noopener" href="${esc(r.parts4cells_url)}">Find on Parts4Cells ↗</a>` : esc(r.supplier || '')}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
+  <div class="card" style="margin-bottom:14px"><h2>Pièces à commander (tickets)</h2>
+    ${ticketPos.length ? `<table><tr><th>PO</th><th>Fournisseur</th><th>Statut</th><th>Créé</th><th class="right">Lignes</th><th class="right">Total</th></tr>${ticketPos.map((p) => `<tr class="click" data-href="#/purchase-orders/${p.id}"><td class="mono">${esc(p.number)}</td><td>${esc(p.supplier)}</td><td><span class="pill ${p.status === 'draft' ? 'bad' : 'ok'}">${esc(partStatus(p.status))}</span></td><td>${d(p.created_at)}</td><td class="right">${p.line_count}</td><td class="right">${money(p.total)}</td></tr>`).join('')}</table>` : '<div class="empty">Aucune pièce à commander. Sur un ticket de réparation, le bouton « Pièce à commander » envoie la pièce ici.</div>'}
+    <div class="small muted" style="margin-top:6px">Un bon par fournisseur : ouvre-le pour voir les pièces et leur ticket/client, marque-le « Commandé » quand la commande est passée, puis « Receive » à la réception (le stock entre à ce moment-là seulement).</div></div>
   <div class="card" style="margin-bottom:14px"><h2>Trouver chez le fournisseur</h2>
     <div class="row"><input class="grow" id="supq" placeholder="Produit cherché : écran iPhone 13, SKU…"><a class="btn primary" id="mslink" target="_blank" rel="noopener" href="https://www.mobilesentrix.ca/catalogsearch/result/?q=">Chercher MobileSentrix ↗</a><a class="btn" id="mtech" target="_blank" rel="noopener" href="https://mtech-ecom.kyo.digital/">Chercher chez MTech ↗</a></div>
     <div class="small muted" style="margin-top:6px">Les boutons ouvrent la recherche du produit sur le site du fournisseur (tu te connectes là-bas avec ton compte). Astuce : colle ensuite le lien de la page du produit dans le champ « Lien du produit » de l'article, il réapparaîtra ici sur le bon de commande.</div></div>
@@ -1191,7 +1209,7 @@ async function pagePO(el, id) {
   const p = await GET('/purchase-orders/' + id);
   el.innerHTML = pageTop(`PO <span class="mono">${esc(p.number)}</span> ${statusPill(p.status)}`, `${p.status === 'draft' ? '<button class="btn" id="ord">Mark ordered</button>' : ''}${['draft', 'ordered', 'partial'].includes(p.status) ? '<button class="btn primary" id="rcv">Receive</button>' : ''}<button class="btn" id="printdoc">Print</button>`) + `
     <div class="card"><div class="muted">Supplier: <b>${esc(p.supplier)}</b> · Created ${d(p.created_at)}</div>
-    <table style="margin-top:10px"><tr><th>Item</th><th>Supplier SKU</th><th class="right">Ordered</th><th class="right">Received</th><th class="right">Unit cost</th><th class="right">Amount</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="mono">${esc(l.supplier_sku)}${l.supplier_url ? ` <a target="_blank" rel="noopener" href="${esc(l.supplier_url)}">Produit ↗</a>` : ''}</td><td class="right">${l.qty}</td><td class="right">${l.received_qty}</td><td class="right">${money(l.unit_cost)}</td><td class="right">${money(l.qty * l.unit_cost)}</td></tr>`).join('')}
+    <table style="margin-top:10px"><tr><th>Item</th><th>Supplier SKU</th><th class="right">Ordered</th><th class="right">Received</th><th class="right">Unit cost</th><th class="right">Amount</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}${l.ticket_number ? `<div class="small muted">Ticket <a href="#/tickets/${l.ticket_id}">${esc(l.ticket_number)}</a>${l.customer_name ? ' · ' + esc(l.customer_name) : ''}</div>` : ''}</td><td class="mono">${esc(l.supplier_sku)}${l.supplier_url ? ` <a target="_blank" rel="noopener" href="${esc(l.supplier_url)}">Produit ↗</a>` : ''}</td><td class="right">${l.qty}</td><td class="right">${l.received_qty}</td><td class="right">${money(l.unit_cost)}</td><td class="right">${money(l.qty * l.unit_cost)}</td></tr>`).join('')}
     <tr><td colspan="5"><b>Total</b></td><td class="right"><b>${money(p.total)}</b></td></tr></table></div>`;
   if ($('#ord')) $('#ord').onclick = act(async () => { await POST(`/purchase-orders/${id}/status`, { status: 'ordered' }); pagePO(el, id); });
   if ($('#rcv')) $('#rcv').onclick = () => {
