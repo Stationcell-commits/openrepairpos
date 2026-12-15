@@ -221,42 +221,15 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 7);
   });
 
-  await t.test('MobileSentrix search, cart and order import (stock only on receipt)', async () => {
-    const http = require('node:http');
-    const seen = [];
-    const mock = http.createServer((req, res) => {
-      seen.push(req.method + ' ' + req.url + ' ' + (req.headers.authorization || ''));
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url.startsWith('/api/rest/products')) return res.end(JSON.stringify([{ entity_id: 42, sku: 'MS13SCR', name: 'iPhone 13 Screen Premium', price: '79.99', stock: 12, is_in_stock: true }]));
-      if (req.url.startsWith('/api/rest/cart')) return res.end(JSON.stringify({ ok: true }));
-      if (req.url === '/api/rest/orders/9001/items') return res.end(JSON.stringify([{ sku: 'MS13SCR', name: 'iPhone 13 Screen Premium', qty_ordered: 3, price: '79.99' }]));
-      if (req.url === '/api/rest/orders/9001') return res.end(JSON.stringify({ entity_id: 9001, increment_id: '1009001' }));
-      res.statusCode = 404; res.end('{}');
-    });
-    await new Promise((r) => mock.listen(0, '127.0.0.1', r));
-    process.env.MOBILESENTRIX_API_BASE = `http://127.0.0.1:${mock.address().port}`;
-    try {
-      assert.equal((await call('GET', '/api/suppliers/mobilesentrix/status')).body.connected, false);
-      assert.equal((await call('GET', '/api/suppliers/mobilesentrix/search?q=iPhone%2013%20Screen')).status, 400);
-      const saved = await call('PUT', '/api/suppliers/mobilesentrix/credentials', { region: 'ca', consumer_key: 'ck-test', consumer_secret: 'cs-test', access_token: 'at-test', access_token_secret: 'ats-test' });
-      assert.equal(saved.body.connected, true);
-      assert.ok(!JSON.stringify(saved.body).includes('cs-test'), 'secrets are never returned');
-      assert.ok(!JSON.stringify((await call('GET', '/api/settings')).body).includes('cs-test'));
-      const hits = (await call('GET', '/api/suppliers/mobilesentrix/search?q=iPhone%2013%20Screen')).body;
-      assert.equal(hits.length, 1); assert.equal(hits[0].sku, 'MS13SCR'); assert.equal(hits[0].price, 79.99); assert.equal(hits[0].stock, 12);
-      assert.equal((await call('POST', '/api/suppliers/mobilesentrix/cart', { product_id: '42', sku: 'MS13SCR', qty: 2 })).body.ok, true);
-      const po = (await call('POST', '/api/suppliers/mobilesentrix/import-order', { order_id: '9001' })).body;
-      assert.equal(po.supplier, 'MobileSentrix'); assert.equal(po.status, 'ordered'); assert.equal(po.lines[0].qty, 3);
-      const item = (await call('GET', '/api/items?q=MS13SCR')).body[0];
-      assert.equal(item.stock, 0, 'import does not add stock');
-      const again = (await call('POST', '/api/suppliers/mobilesentrix/import-order', { order_id: '9001' })).body;
-      assert.equal(again.id, po.id); assert.equal(again.already_imported, true);
-      await call('POST', `/api/purchase-orders/${po.id}/receive`, {});
-      assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 3, 'receipt adds stock');
-      assert.ok(seen.every((x) => x.includes('OAuth ') && x.includes('oauth_signature')), 'requests are OAuth-signed');
-      await call('DELETE', '/api/suppliers/mobilesentrix/credentials');
-      assert.equal((await call('GET', '/api/suppliers/mobilesentrix/status')).body.connected, false);
-    } finally { delete process.env.MOBILESENTRIX_API_BASE; mock.close(); }
+  await t.test('supplier product link on item and PO; no MobileSentrix API routes', async () => {
+    const item = (await call('POST', '/api/items', { name: 'Écran iPhone 13', category: 'Réparation', kind: 'part', cost: 60, price: 79.99, supplier: 'MobileSentrix', supplier_sku: 'MS13SCR', supplier_url: 'https://www.mobilesentrix.ca/example-product' })).body;
+    assert.equal(item.supplier_url, 'https://www.mobilesentrix.ca/example-product');
+    const bad = await call('PUT', `/api/items/${item.id}`, { supplier_url: 'javascript:alert(1)' });
+    assert.equal(bad.status, 400, 'non-http product links are refused');
+    const po = (await call('POST', '/api/purchase-orders', { supplier: 'MobileSentrix', lines: [{ item_id: item.id, qty: 2 }] })).body;
+    assert.equal(po.lines[0].supplier_url, 'https://www.mobilesentrix.ca/example-product');
+    assert.equal((await call('GET', '/api/suppliers/mobilesentrix/status')).status, 404);
+    assert.equal((await call('PUT', '/api/suppliers/mobilesentrix/credentials', {})).status, 404);
   });
 
   await t.test('deposits apply to the invoice; repair-type profit, job time and commission show in reports', async () => {
