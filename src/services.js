@@ -359,7 +359,7 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
   const rows = all(
     `SELECT t.id, t.number, t.status, t.priority, t.due_date, t.device_type, t.brand, t.model, t.serial, t.issue,
             t.estimate, t.created_at, t.updated_at, t.tracking_code, t.invoice_id, t.customer_id,
-            c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone,
+            trim(c.first_name || ' ' || c.last_name) AS customer_name, c.phone AS customer_phone,
             u.name AS assigned_name, t.assigned_to
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE (? = '' OR t.number LIKE ? OR t.serial LIKE ? OR t.brand || ' ' || t.model LIKE ?
@@ -380,7 +380,7 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
 }
 function getTicket(idOrNumber) {
   const t = parseTicket(get(
-    `SELECT t.*, c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+    `SELECT t.*, trim(c.first_name || ' ' || c.last_name) AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
             u.name AS assigned_name
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE t.id = ? OR t.number = ?`, Number(idOrNumber) || -1, String(idOrNumber)));
@@ -714,7 +714,7 @@ function addInvoiceLine({ invoice_id, item_id = null, description = '', qty = 1,
   });
 }
 function getInvoice(idOrNumber) {
-  const inv = get(`SELECT i.*, c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+  const inv = get(`SELECT i.*, trim(c.first_name || ' ' || c.last_name) AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
                           c.address AS customer_address, t.number AS ticket_number, t.warranty_days
                    FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN tickets t ON t.id = i.ticket_id
                    WHERE i.id = ? OR i.number = ?`, Number(idOrNumber) || -1, String(idOrNumber));
@@ -729,7 +729,7 @@ function listInvoices({ q = '', status = '', from = '', to = '', limit = 200 } =
   const like = `%${q}%`;
   from = isDate(dateOnly(from)) ? dateOnly(from) : ''; to = isDate(dateOnly(to)) ? dateOnly(to) : '';
   return all(`SELECT i.id, i.number, i.status, i.total, i.paid, i.created_at, i.ticket_id,
-                     c.first_name || ' ' || c.last_name AS customer_name
+                     trim(c.first_name || ' ' || c.last_name) AS customer_name
               FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
               WHERE (? = '' OR i.number LIKE ? OR c.first_name || ' ' || c.last_name LIKE ?)
                 AND (? = '' OR i.status = ?) AND (? = '' OR ${localDay('i.created_at')} >= ?) AND (? = '' OR ${localDay('i.created_at')} <= ?)
@@ -819,7 +819,12 @@ function listPOs() {
 function getPO(id) {
   const po = get('SELECT * FROM purchase_orders WHERE id = ?', id);
   if (!po) throw notFound('Purchase order');
-  po.lines = all(`SELECT l.*, i.name, i.sku, i.supplier_sku, i.supplier_url, i.stock FROM po_lines l JOIN items i ON i.id = l.item_id WHERE po_id = ?`, id);
+  po.lines = all(`SELECT l.*, i.name, i.sku, i.supplier_sku, i.supplier_url, i.stock,
+                         t.number AS ticket_number, trim(c.first_name || ' ' || c.last_name) AS customer_name
+                  FROM po_lines l JOIN items i ON i.id = l.item_id
+                  LEFT JOIN tickets t ON t.id = l.ticket_id
+                  LEFT JOIN customers c ON c.id = t.customer_id
+                  WHERE po_id = ?`, id);
   po.total = money(po.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0));
   return po;
 }
@@ -865,6 +870,44 @@ function receivePO({ po_id, lines }, actor) {
     const full = after.lines.every((l) => l.received_qty >= l.qty);
     run('UPDATE purchase_orders SET status = ?, received_at = ? WHERE id = ?', full ? 'received' : 'partial', full ? now() : null, po_id);
     return getPO(po_id);
+  });
+}
+
+// "Pièce à commander" from a ticket: find-or-create the part as an item (stock 0),
+// then add it as a line on the open dedicated PO for that supplier
+// (source = 'ticket_parts', status draft = à commander). Marking that PO ordered
+// and receiving it reuses the normal PO flow, so stock only moves on receipt.
+function addTicketPartRequest({ ticket_id, name, qty = 1, supplier = '', supplier_url = '', unit_cost }, actor) {
+  name = String(name || '').trim();
+  if (!name) throw new AppError('Part name is required');
+  supplier = String(supplier || '').trim() || 'MobileSentrix';
+  const url = cleanSupplierUrl(supplier_url);
+  const q = posQty(qty);
+  const cost = Math.max(0, num(unit_cost ?? 0));
+  return tx(() => {
+    const ticket = get('SELECT id, number FROM tickets WHERE id = ?', ticket_id);
+    if (!ticket) throw notFound('Ticket');
+    let item = get('SELECT * FROM items WHERE active = 1 AND lower(name) = lower(?) ORDER BY id LIMIT 1', name);
+    if (!item) {
+      const r = run(`INSERT INTO items (name, category, kind, cost, price, stock, min_stock, supplier, supplier_url)
+                     VALUES (?, 'Pièce', 'part', ?, 0, 0, 0, ?, ?)`, name, cost, supplier, url);
+      item = get('SELECT * FROM items WHERE id = ?', Number(r.lastInsertRowid));
+    } else if (url || cost) {
+      run('UPDATE items SET supplier_url = CASE WHEN ? <> \'\' THEN ? ELSE supplier_url END, supplier = CASE WHEN supplier = \'\' THEN ? ELSE supplier END WHERE id = ?',
+        url, url, supplier, item.id);
+      item = get('SELECT * FROM items WHERE id = ?', item.id);
+    }
+    let po = get(`SELECT * FROM purchase_orders WHERE source = 'ticket_parts' AND status = 'draft' AND lower(supplier) = lower(?) ORDER BY id DESC LIMIT 1`, supplier);
+    if (!po) {
+      const r = run(`INSERT INTO purchase_orders (number, supplier, notes, source) VALUES (?, ?, 'Pièces à commander (tickets)', 'ticket_parts')`,
+        nextNumber('purchase_orders', getSettings().po_prefix), supplier);
+      po = get('SELECT * FROM purchase_orders WHERE id = ?', Number(r.lastInsertRowid));
+    }
+    const line = run('INSERT INTO po_lines (po_id, item_id, qty, unit_cost, ticket_id) VALUES (?,?,?,?,?)',
+      po.id, item.id, q, cost || item.cost || 0, ticket.id);
+    addNote({ ticket_id: ticket.id, type: 'system', body: `Pièce à commander : ${name} ×${q} (${supplier}) → ${po.number}` }, actor);
+    audit(actor?.name, 'ticket_part_request', { ticket_id: ticket.id, po_id: po.id, item_id: item.id, qty: q, supplier });
+    return { po: getPO(po.id), line_id: Number(line.lastInsertRowid), item_id: item.id };
   });
 }
 
@@ -1055,7 +1098,7 @@ module.exports = {
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
   createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine,
-  listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
+  listPOs, getPO, createPO, setPOStatus, receivePO, addTicketPartRequest, partsOrderList,
   listAppointments, bookAppointment, bookPublicAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,
 };

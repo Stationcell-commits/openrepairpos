@@ -100,6 +100,7 @@ add('POST', '/tickets/:id/notes', 'tech', (c) => {
   S.addNote({ ticket_id: c.id, type: c.body.type || 'internal', body: String(c.body.body || '') }, c.user);
   return S.getTicket(c.id);
 });
+add('POST', '/tickets/:id/part-request', 'tech', (c) => S.addTicketPartRequest({ ...c.body, ticket_id: c.id }, c.user));
 add('POST', '/tickets/:id/items', 'tech', (c) => S.addTicketItem({ ...c.body, ticket_id: c.id }, c.user));
 add('DELETE', '/tickets/:id/items/:line', 'tech', (c) => S.removeTicketItem({ ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
 add('POST', '/tickets/:id/invoice', 'tech', (c) => S.createInvoice({ ...c.body, ticket_id: c.id }, c.user));

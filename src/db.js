@@ -136,6 +136,14 @@ const MIGRATIONS = [
   `
   ALTER TABLE items ADD COLUMN supplier_url TEXT NOT NULL DEFAULT '';
   `,
+  // "Pièce à commander" from a repair ticket: the request lands as a line on a
+  // dedicated draft purchase order (source = 'ticket_parts', one open PO per
+  // supplier) and the line keeps its ticket reference. Stock still only moves
+  // when the PO is received, like every other purchase order.
+  `
+  ALTER TABLE purchase_orders ADD COLUMN source TEXT NOT NULL DEFAULT '';
+  ALTER TABLE po_lines ADD COLUMN ticket_id INTEGER REFERENCES tickets(id);
+  `,
 ];
 
 function migrate() {
