@@ -832,9 +832,29 @@ async function pageInventory(el) {
   const load = async () => {
     const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '', limit: '5000' });
     const rows = await GET('/items?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Category</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
-      ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
-      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`).join('')}</table></div>` : '<div class="empty">No items.</div>';
+    // Group by category so the list reads section by section, not all mixed
+    // together. POS sections come first in their configured order, other
+    // categories alphabetically, uncategorized last; matching ignores case
+    // and accents, like the POS section buttons and the reports breakdown.
+    const normCat = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const sections = S.pos_sections || [];
+    const sectionOrder = new Map(sections.map((name, idx) => [normCat(name), idx]));
+    const groups = new Map();
+    for (const i of rows) {
+      const key = normCat(i.category);
+      const g = groups.get(key) || { label: sections[sectionOrder.get(key)] || String(i.category || '').trim() || 'Uncategorized', items: [], units: 0, value: 0 };
+      g.items.push(i);
+      if (i.kind !== 'service') { g.units += Math.max(i.stock, 0); g.value += Math.max(i.stock, 0) * i.cost; }
+      groups.set(key, g);
+    }
+    const ordered = [...groups.entries()].sort(([a], [b]) => {
+      const rank = (k) => (k === '' ? 2 : sectionOrder.has(k) ? 0 : 1);
+      return rank(a) - rank(b) || (sectionOrder.get(a) ?? 0) - (sectionOrder.get(b) ?? 0) || a.localeCompare(b);
+    }).map(([, g]) => g);
+    const itemRow = (i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
+      <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
+    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
+      ${ordered.map((g) => `<tr class="group-head"><td colspan="5"><b>${esc(g.label)}</b> <span class="small muted">· ${g.items.length} item${g.items.length > 1 ? 's' : ''} · ${g.units} unit${g.units > 1 ? 's' : ''} · ${money(g.value)} (cost)</span></td></tr>${g.items.map(itemRow).join('')}`).join('')}</table></div>` : '<div class="empty">No items.</div>';
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
