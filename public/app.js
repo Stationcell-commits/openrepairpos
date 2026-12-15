@@ -828,17 +828,36 @@ async function pageCustomer(el, id) {
 // ------------------------------------------------------------------ inventory
 async function pageInventory(el) {
   el.innerHTML = pageTop('Inventory', `${isRole('manager') ? '<button class="btn" id="imp">Import CSV</button><button class="btn" id="count">Stock count</button><button class="btn primary" id="new">+ New item</button>' : ''}`) + `
-    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['service', 'Services']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div id="res" style="margin-top:10px"></div></div>`;
+    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Search name, SKU, barcode (scanners work here)…" autofocus>${sel('kind', [['', 'All types'], ['part', 'Parts'], ['product', 'Products'], ['service', 'Services']], '')}<label class="check"><input type="checkbox" id="low"> Low stock only</label></div><div class="row" id="cats" style="margin-top:10px"></div><div id="res" style="margin-top:10px"></div></div>`;
+  // Category buttons (All + one per category present) filter the list to a
+  // single category, like the POS section buttons; matching ignores case and
+  // accents. cat is null for All, '' for uncategorized, else the normalized
+  // category name. Buttons come from the full catalog so they stay put while
+  // searching; search, type and low-stock filters combine with the button.
+  const normCat = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const sections = S.pos_sections || [];
+  const sectionOrder = new Map(sections.map((name, idx) => [normCat(name), idx]));
+  const catRank = (k) => (k === '' ? 2 : sectionOrder.has(k) ? 0 : 1);
+  const catSort = ([a], [b]) => catRank(a) - catRank(b) || (sectionOrder.get(a) ?? 0) - (sectionOrder.get(b) ?? 0) || a.localeCompare(b);
+  let cat = null;
+  const drawCats = async () => {
+    const catalog = await GET('/items?limit=5000');
+    const cats = new Map();
+    for (const i of catalog) {
+      const key = normCat(i.category);
+      const c = cats.get(key) || { label: sections[sectionOrder.get(key)] || String(i.category || '').trim() || 'Uncategorized', n: 0 };
+      c.n++; cats.set(key, c);
+    }
+    const btn = (key, label, n) => `<button class="btn sm${cat === key ? ' primary' : ''}" data-cat="${esc(key ?? '')}"${key === null ? ' data-all="1"' : ''} aria-pressed="${cat === key}">${esc(label)} <span class="small${cat === key ? '' : ' muted'}">(${n})</span></button>`;
+    $('#cats', el).innerHTML = btn(null, 'All', catalog.length) + [...cats.entries()].sort(catSort).map(([key, c]) => btn(key, c.label, c.n)).join('');
+    $$('#cats [data-cat]', el).forEach((b) => (b.onclick = () => { cat = b.dataset.all ? null : b.dataset.cat; drawCats(); load(); }));
+  };
   const load = async () => {
     const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '', limit: '5000' });
-    const rows = await GET('/items?' + qs);
+    const rows = (await GET('/items?' + qs)).filter((i) => cat === null || normCat(i.category) === cat);
     // Group by category so the list reads section by section, not all mixed
     // together. POS sections come first in their configured order, other
-    // categories alphabetically, uncategorized last; matching ignores case
-    // and accents, like the POS section buttons and the reports breakdown.
-    const normCat = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    const sections = S.pos_sections || [];
-    const sectionOrder = new Map(sections.map((name, idx) => [normCat(name), idx]));
+    // categories alphabetically, uncategorized last.
     const groups = new Map();
     for (const i of rows) {
       const key = normCat(i.category);
@@ -847,24 +866,21 @@ async function pageInventory(el) {
       if (i.kind !== 'service') { g.units += Math.max(i.stock, 0); g.value += Math.max(i.stock, 0) * i.cost; }
       groups.set(key, g);
     }
-    const ordered = [...groups.entries()].sort(([a], [b]) => {
-      const rank = (k) => (k === '' ? 2 : sectionOrder.has(k) ? 0 : 1);
-      return rank(a) - rank(b) || (sectionOrder.get(a) ?? 0) - (sectionOrder.get(b) ?? 0) || a.localeCompare(b);
-    }).map(([, g]) => g);
+    const ordered = [...groups.entries()].sort(catSort).map(([, g]) => g);
     const itemRow = (i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
       <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`;
     $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Supplier</th><th class="right">Cost</th><th class="right">Price</th><th class="right">Stock</th></tr>
-      ${ordered.map((g) => `<tr class="group-head"><td colspan="5"><b>${esc(g.label)}</b> <span class="small muted">· ${g.items.length} item${g.items.length > 1 ? 's' : ''} · ${g.units} unit${g.units > 1 ? 's' : ''} · ${money(g.value)} (cost)</span></td></tr>${g.items.map(itemRow).join('')}`).join('')}</table></div>` : '<div class="empty">No items.</div>';
+      ${ordered.map((g) => `<tr class="group-head"><td colspan="5"><b>${esc(g.label)}</b> <span class="small muted">· ${g.items.length} item${g.items.length > 1 ? 's' : ''} · ${g.units} unit${g.units > 1 ? 's' : ''} · ${money(g.value)} (cost)</span></td></tr>${g.items.map(itemRow).join('')}`).join('')}</table></div>` : `<div class="empty">${cat === null ? 'No items.' : 'No items in this category.'}</div>`;
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
   $('[name=kind]', el).onchange = load; $('#low').onchange = load;
   if ($('#new')) {
     $('#new').onclick = () => editItem(null, (i) => (location.hash = '#/inventory/' + i.id));
-    $('#imp').onclick = importItems(load);
+    $('#imp').onclick = importItems(async () => { await drawCats(); load(); });
     $('#count').onclick = stockCount;
   }
-  load();
+  drawCats(); load();
 }
 function editItem(i, done) {
   const m = modal(`<h2>${i ? 'Edit' : 'New'} item</h2><form id="itf"><div class="grid g2">
