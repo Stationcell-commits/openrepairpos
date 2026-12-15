@@ -489,14 +489,21 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.ok(Math.abs(sum - rep.inventory_value) < 0.01, 'category values add up to the total');
   });
 
-  await t.test('inventory list is grouped by category', async () => {
+  await t.test('inventory list is grouped by category with selectable category buttons', async () => {
     // The inventory page used to mix every category in one flat list. It now
     // renders one header row per category (items, units, cost value), POS
-    // sections first in their configured order, uncategorized last.
+    // sections first in their configured order, uncategorized last, plus a
+    // row of category buttons (All + one per category, with counts) that
+    // filter the list to a single category.
     const appJs = await (await fetch(base + '/app.js')).text();
     assert.ok(appJs.includes('class="group-head"'), 'inventory must render a header row per category');
     assert.ok(appJs.includes('sectionOrder'), 'category groups must follow the POS section order');
     assert.ok(appJs.includes("'Uncategorized'"), 'items without a category get their own last group');
+    assert.ok(appJs.includes('id="cats"'), 'inventory must render a category button row');
+    assert.ok(appJs.includes('data-cat'), 'category buttons must carry their category');
+    assert.ok(appJs.includes("btn(null, 'All'"), 'an All button must reset the category filter');
+    assert.ok(appJs.includes('cat === null || normCat(i.category) === cat'), 'clicking a category button must filter the list to that category');
+    assert.ok(appJs.includes('aria-pressed'), 'the active category button must be marked');
     const appCss = await (await fetch(base + '/app.css')).text();
     assert.ok(appCss.includes('tr.group-head'), 'group header rows must be styled');
   });
