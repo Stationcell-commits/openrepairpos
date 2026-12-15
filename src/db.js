@@ -131,6 +131,11 @@ const MIGRATIONS = [
   `
   ALTER TABLE invoices ADD COLUMN tax_inclusive INTEGER NOT NULL DEFAULT 0;
   `,
+  // Pasteable supplier product link on an item (e.g. the MobileSentrix/MTech
+  // product page), so reordering is one click. No supplier API involved.
+  `
+  ALTER TABLE items ADD COLUMN supplier_url TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 function migrate() {

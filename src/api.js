@@ -3,7 +3,6 @@
 const S = require('./services');
 const A = require('./auth');
 const { seedDemo } = require('./seed');
-const MS = require('./mobilesentrix');
 
 const COOKIE = 'orp_session';
 const rank = { tech: 1, manager: 2, admin: 3 };
@@ -138,12 +137,6 @@ add('GET', '/purchase-orders/:id', 'manager', (c) => S.getPO(c.id));
 add('POST', '/purchase-orders/:id/status', 'manager', (c) => S.setPOStatus(c.id, c.body.status));
 add('POST', '/purchase-orders/:id/receive', 'manager', (c) => S.receivePO({ po_id: c.id, lines: c.body.lines }, c.user));
 add('GET', '/parts-order-list', 'tech', () => S.partsOrderList());
-add('GET', '/suppliers/mobilesentrix/status', 'manager', () => MS.status());
-add('PUT', '/suppliers/mobilesentrix/credentials', 'admin', (c) => MS.saveCredentials(c.body));
-add('DELETE', '/suppliers/mobilesentrix/credentials', 'admin', () => MS.disconnect());
-add('GET', '/suppliers/mobilesentrix/search', 'manager', (c) => MS.search(c.query));
-add('POST', '/suppliers/mobilesentrix/cart', 'manager', (c) => MS.addToCart(c.body));
-add('POST', '/suppliers/mobilesentrix/import-order', 'manager', (c) => MS.importOrder(c.body, c.user));
 
 add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));
 add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));

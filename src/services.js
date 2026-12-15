@@ -239,8 +239,16 @@ function getItem(id) {
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
   return i;
 }
+function cleanSupplierUrl(v) {
+  const url = String(v ?? '').trim();
+  if (!url) return '';
+  let u; try { u = new URL(url); } catch { throw new AppError('Lien du produit invalide: colle une adresse complète commençant par https://'); }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new AppError('Lien du produit invalide: colle une adresse complète commençant par https://');
+  return u.href;
+}
 function saveItem(data, id = null, actor) {
-  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'barcode', 'taxable'];
+  if ('supplier_url' in data) data = { ...data, supplier_url: cleanSupplierUrl(data.supplier_url) };
+  const f = ['sku', 'name', 'category', 'kind', 'cost', 'price', 'min_stock', 'supplier', 'supplier_sku', 'supplier_url', 'barcode', 'taxable'];
   const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
   return tx(() => {
     if (id) {
@@ -811,7 +819,7 @@ function listPOs() {
 function getPO(id) {
   const po = get('SELECT * FROM purchase_orders WHERE id = ?', id);
   if (!po) throw notFound('Purchase order');
-  po.lines = all(`SELECT l.*, i.name, i.sku, i.supplier_sku, i.stock FROM po_lines l JOIN items i ON i.id = l.item_id WHERE po_id = ?`, id);
+  po.lines = all(`SELECT l.*, i.name, i.sku, i.supplier_sku, i.supplier_url, i.stock FROM po_lines l JOIN items i ON i.id = l.item_id WHERE po_id = ?`, id);
   po.total = money(po.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0));
   return po;
 }
