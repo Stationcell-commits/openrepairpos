@@ -95,12 +95,12 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 - Store credit balance (managers can adjust it).
 
 ### Inventory and purchasing
-- Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, low-stock level.
+- Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, supplier product link, low-stock level.
 - Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.
 - Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost.
-- **MobileSentrix (optional, shop-connected):** an admin connects the shop's own MobileSentrix account in Settings → Suppliers with approved API credentials (consumer key/secret + access token/secret from MobileSentrix's API Consumers page). Credentials are encrypted on the server (or supplied as Worker secrets) and never shown again. On Purchase Orders, "Trouver chez le fournisseur" searches the MobileSentrix catalog with account price/stock, adds items to the MobileSentrix cart (checkout and payment still happen on MobileSentrix), and imports a confirmed numeric order ID as an "ordered" purchase order — importing the same order twice reopens the same PO, and stock changes only when the PO is received. MTech has no public API, so the till only links out to MTech search; no MTech credentials are stored.
+- **Supplier product links (MobileSentrix / MTech):** no supplier API and no credentials. On Purchase Orders, "Trouver chez le fournisseur" opens a product search on mobilesentrix.ca (Canada) or on MTech in a new tab; the shop signs in there with its own account. Each item can store a pasteable "Lien du produit" (supplier product page URL, http/https only), shown on the item page and on purchase-order lines for one-click reordering. Supplier name suggestions include MobileSentrix and MTech.
 - **Parts4Cells reorder list:** low-stock items with suggested quantities and a "Find on Parts4Cells" link each, a downloadable order list, and one click to turn them into a purchase order. It links to Parts4Cells' search; it doesn't place orders or check live prices or stock. The links carry a fixed tag (`utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links`) so Parts4Cells can count visits from the app; the tag is the same for every shop and identifies no one (owner decision 2026-11-04). The app's Referrer-Policy is same-origin, so the shop's address isn't sent either.
 
 ### Appointments
