@@ -489,6 +489,18 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.ok(Math.abs(sum - rep.inventory_value) < 0.01, 'category values add up to the total');
   });
 
+  await t.test('inventory list is grouped by category', async () => {
+    // The inventory page used to mix every category in one flat list. It now
+    // renders one header row per category (items, units, cost value), POS
+    // sections first in their configured order, uncategorized last.
+    const appJs = await (await fetch(base + '/app.js')).text();
+    assert.ok(appJs.includes('class="group-head"'), 'inventory must render a header row per category');
+    assert.ok(appJs.includes('sectionOrder'), 'category groups must follow the POS section order');
+    assert.ok(appJs.includes("'Uncategorized'"), 'items without a category get their own last group');
+    const appCss = await (await fetch(base + '/app.css')).text();
+    assert.ok(appCss.includes('tr.group-head'), 'group header rows must be styled');
+  });
+
   await t.test('customer notifications are bilingual and phones normalize to E.164', async () => {
     const { message, normalizePhone } = require('../src/notify');
     const s = { store_name: 'StationCell', store_phone: '514-347-1878', public_url: 'https://openrepairpos.stationcell.workers.dev' };
