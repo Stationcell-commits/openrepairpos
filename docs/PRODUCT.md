@@ -96,7 +96,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ### Inventory and purchasing
 - Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, supplier product link, low-stock level.
-- The inventory list is grouped by category: one header per category with its item count, units in stock and cost value, POS sections first in their configured order, other categories alphabetically, uncategorized last (matching ignores case and accents). Search, type filter and low-stock filter apply inside the groups.
+- The inventory list is grouped by category: one header per category with its item count, units in stock and cost value, POS sections first in their configured order, other categories alphabetically, uncategorized last (matching ignores case and accents). Category buttons above the list (All plus one per category present, with item counts) filter the list to a single category; search, type filter and low-stock filter combine with the selected button.
 - Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.
