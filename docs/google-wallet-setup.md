@@ -49,12 +49,12 @@ Nothing is sent to Google until the three variables in step 4 are set.
 ## How it behaves in the till
 
 - The loyalty class (template) and each customer's object (their pass:
-  stamp counter X/5, available credit, QR back to the balance page) ride
+  points balance, redeemable dollars, Code 128 barcode) ride
   inside the signed save link, so Google creates them on first save — no
   manual class creation needed.
-- After a paid purchase, a credit use, or a void, the till pushes the new
-  counter/credit to already-saved passes in the background. If Google is
+- After a paid purchase, a points redemption, or a void, the till pushes the
+  new points balance to already-saved passes in the background. If Google is
   unreachable the sale is unaffected; the pass catches up on the next
   change, and the balance page is always exact.
 - The pass is keyed by the customer's unguessable loyalty code, never by
-  phone number; it shows first name, counter and credit only.
+  phone number; it shows first name, points and redeemable dollars only.
