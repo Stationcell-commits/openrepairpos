@@ -506,7 +506,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(claims.payload.loyaltyClasses[0].programLogo.sourceUri.uri, 'https://openrepairpos.example/wallet-logo.png');
       assert.equal(claims.payload.loyaltyClasses[0].heroImage.sourceUri.uri, 'https://openrepairpos.example/wallet-hero.png');
       const obj = claims.payload.loyaltyObjects[0];
-      assert.equal(obj.id, `3388000000012345678.loyalty_${gloy.code}`);
+      assert.equal(obj.id, `3388000000012345678.loyalty_v2_${gloy.code}`);
       assert.equal(obj.loyaltyPoints.balance.string, '3/5');
       assert.equal(obj.secondaryLoyaltyPoints.balance.string, '20.00 $');
       assert.ok(!JSON.stringify(claims).includes('514-555-0177'));
