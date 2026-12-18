@@ -28,7 +28,7 @@ function buildServer(actor) {
     },
   );
   // Device passcodes never leave the shop: they are stripped from everything sent to an AI assistant.
-  const noSecrets = (k, v) => (k === 'passcode' ? undefined : v);
+  const noSecrets = (k, v) => (k === 'passcode' || k === 'loyalty_code' ? undefined : v);
   const scrub = (data) => (data === undefined ? data : JSON.parse(JSON.stringify(data, noSecrets)));
   const ok = (raw) => { const data = scrub(raw); return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: Array.isArray(data) ? { results: data } : data }; };
   const tool = (name, title, description, shape, annotations, fn) =>

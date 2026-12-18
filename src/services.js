@@ -203,6 +203,7 @@ function getCustomer(id) {
   if (!c) throw notFound('Customer');
   c.tickets = all('SELECT id, number, status, brand, model, issue, created_at FROM tickets WHERE customer_id = ? ORDER BY id DESC', id);
   c.invoices = all('SELECT id, number, status, total, paid, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
+  c.loyalty = loyaltyOf(c);
   return c;
 }
 function saveCustomer(data, id = null) {
@@ -218,6 +219,71 @@ function saveCustomer(data, id = null) {
   const c = getCustomer(Number(r.lastInsertRowid));
   emit('customer.created', { id: c.id, first_name: c.first_name, last_name: c.last_name, phone: c.phone, email: c.email });
   return c;
+}
+
+// ---------------------------------------------------------------- loyalty card
+// Digital loyalty card: after 5 paid purchases (repairs included, counted
+// when an invoice becomes fully paid) the customer earns a $20 credit to
+// apply as a discount on a later invoice, then the counter starts over.
+// The credit is a discount, so taxes are computed on the reduced amount,
+// exactly like a manual discount, and it can never take a total below 0.
+const LOYALTY_GOAL = 5;
+const LOYALTY_CREDIT = 20;
+function loyaltyOf(c) {
+  return {
+    purchases: Math.min(LOYALTY_GOAL, Math.max(0, int(c?.loyalty_purchases))),
+    goal: LOYALTY_GOAL,
+    credit: money(c?.loyalty_credit),
+    reward: LOYALTY_CREDIT,
+    code: c?.loyalty_code || null,
+  };
+}
+// The public balance page is keyed by an unguessable code, created the first
+// time staff (or a sale) looks at the customer's loyalty card.
+function ensureLoyaltyCode(customerId) {
+  const c = get('SELECT loyalty_code FROM customers WHERE id = ?', customerId);
+  if (!c) throw notFound('Customer');
+  if (c.loyalty_code) return c.loyalty_code;
+  for (let i = 0; i < 5; i++) {
+    const code = crypto.randomBytes(9).toString('hex');
+    try { run('UPDATE customers SET loyalty_code = ? WHERE id = ?', code, customerId); return code; }
+    catch (e) { if (!/UNIQUE/i.test(e.message)) throw e; }
+  }
+  throw new AppError('Could not create a loyalty code, try again');
+}
+function getLoyalty(customerId) {
+  const c = get('SELECT * FROM customers WHERE id = ?', customerId);
+  if (!c) throw notFound('Customer');
+  return { ...loyaltyOf(c), code: ensureLoyaltyCode(customerId) };
+}
+// Public balance by code: first name and loyalty numbers only, never phone,
+// email or purchase history.
+function publicLoyalty(code) {
+  const c = get('SELECT * FROM customers WHERE loyalty_code = ?', String(code || ''));
+  if (!c) throw notFound('Loyalty card');
+  const s = getSettings();
+  return {
+    first_name: c.first_name, ...loyaltyOf(c), code: undefined, currency: s.currency,
+    store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours },
+  };
+}
+// Count an invoice as a loyalty purchase the first time it is fully paid.
+// Called inside the same tx() as the payment/invoice creation, and guarded
+// by loyalty_counted so re-paying a reopened invoice never counts twice.
+function loyaltyCountPaid(invoiceId, actor) {
+  const inv = get('SELECT * FROM invoices WHERE id = ?', invoiceId);
+  if (!inv || !inv.customer_id || inv.loyalty_counted || inv.status !== 'paid') return;
+  if (!(inv.total > 0) && !(inv.loyalty_credit_used > 0)) return; // a $0 invoice is not a purchase
+  const c = get('SELECT loyalty_purchases, loyalty_credit FROM customers WHERE id = ?', inv.customer_id);
+  if (!c) return;
+  let purchases = int(c.loyalty_purchases) + 1;
+  let granted = 0;
+  if (purchases >= LOYALTY_GOAL) { purchases -= LOYALTY_GOAL; granted = LOYALTY_CREDIT; }
+  run('UPDATE invoices SET loyalty_counted = 1, loyalty_credit_granted = ? WHERE id = ?', granted, invoiceId);
+  run('UPDATE customers SET loyalty_purchases = ?, loyalty_credit = ? WHERE id = ?',
+    purchases, money(c.loyalty_credit + granted), inv.customer_id);
+  ensureLoyaltyCode(inv.customer_id);
+  audit(actor?.name, 'loyalty.purchase', { customer_id: inv.customer_id, invoice: inv.number, purchases, granted });
 }
 
 // ---------------------------------------------------------------- inventory
@@ -381,13 +447,14 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
 function getTicket(idOrNumber) {
   const t = parseTicket(get(
     `SELECT t.*, trim(c.first_name || ' ' || c.last_name) AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
-            u.name AS assigned_name
+            c.loyalty_purchases, c.loyalty_credit, u.name AS assigned_name
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE t.id = ? OR t.number = ?`, Number(idOrNumber) || -1, String(idOrNumber)));
   if (!t) throw notFound('Ticket');
   t.notes = all('SELECT n.*, u.name AS user_name FROM ticket_notes n LEFT JOIN users u ON u.id = n.user_id WHERE ticket_id = ? ORDER BY n.id DESC', t.id);
   t.items = all('SELECT * FROM ticket_items WHERE ticket_id = ? ORDER BY id', t.id);
   t.items_total = money(t.items.reduce((a, i) => a + i.qty * i.unit_price, 0));
+  t.loyalty = loyaltyOf(t);
   t.deposits = all('SELECT d.*, u.name AS user_name FROM ticket_deposits d LEFT JOIN users u ON u.id = d.user_id WHERE ticket_id = ? ORDER BY d.id', t.id);
   t.deposit_total = money(t.deposits.filter((d) => !d.invoice_id).reduce((a, d) => a + d.amount, 0));
   t.time = all('SELECT tt.*, u.name AS user_name FROM ticket_time tt JOIN users u ON u.id = tt.user_id WHERE ticket_id = ? ORDER BY tt.id DESC', t.id);
@@ -614,7 +681,7 @@ function calcTotals(lines, discount, taxRate, taxRate2 = 0, taxInclusive = false
   const tax = money(tax1 + tax2);
   return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d + tax), tax_inclusive: false };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, tax_inclusive = false, notes = '', payments = [] }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, tax_inclusive = false, notes = '', payments = [], use_loyalty_credit = false }, actor) {
   const s = getSettings();
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines must be a list');
@@ -643,10 +710,27 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
-    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
+    // Loyalty credit applies as an extra discount (taxes follow the reduced
+    // amount, total never below 0). The amount is decided by the server from
+    // the customer's balance, never by the client, and is deducted in this
+    // same transaction so it cannot be spent on two invoices.
+    let loyaltyUsed = 0;
+    if (use_loyalty_credit) {
+      if (!customer_id) throw new AppError('Attach a customer to use the loyalty credit');
+      const bal = money(get('SELECT loyalty_credit FROM customers WHERE id = ?', customer_id)?.loyalty_credit);
+      if (!(bal > 0)) throw new AppError('No loyalty credit available for this customer');
+      const subtotal = money(norm.reduce((a, l) => a + l.qty * l.unit_price, 0));
+      loyaltyUsed = Math.min(bal, Math.max(0, money(subtotal - Math.min(Math.max(0, money(discount)), subtotal))));
+      if (!(loyaltyUsed > 0)) throw new AppError('The loyalty credit does not apply to a $0 sale');
+    }
+    const totals = calcTotals(norm, money(discount) + loyaltyUsed, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null);
+    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by, loyalty_credit_used) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null, loyaltyUsed);
+    if (loyaltyUsed > 0) {
+      run('UPDATE customers SET loyalty_credit = loyalty_credit - ? WHERE id = ?', loyaltyUsed, customer_id);
+      audit(actor?.name, 'loyalty.credit_used', { customer_id, invoice: number, amount: loyaltyUsed });
+    }
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
@@ -678,6 +762,8 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       if (bal <= 0 && p.amount == null) continue; // already covered (e.g. by a deposit)
       recordPayment({ invoice_id: id, ...p }, actor);
     }
+    if (totals.total <= 0) syncPaid(id); // fully covered by discount/credit: nothing to collect
+    loyaltyCountPaid(id, actor);
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
     emit('invoice.created', inv);
@@ -721,6 +807,7 @@ function getInvoice(idOrNumber) {
   if (!inv) throw notFound('Invoice');
   inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
   inv.payments = all('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id', inv.id);
+  inv.loyalty = inv.customer_id ? loyaltyOf(get('SELECT loyalty_purchases, loyalty_credit, loyalty_code FROM customers WHERE id = ?', inv.customer_id)) : null;
   inv.balance = Math.max(0, money(inv.total - inv.paid));
   inv.overpaid = Math.max(0, money(inv.paid - inv.total));
   return inv;
@@ -757,9 +844,36 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
     }
     run('INSERT INTO payments (invoice_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null);
     syncPaid(inv.id);
+    loyaltyCountPaid(inv.id, actor);
     const after = getInvoice(inv.id);
     if (after.status === 'paid') emit('invoice.paid', { number: after.number, total: after.total, customer: after.customer_name });
     return after;
+  });
+}
+// Apply the customer's available loyalty credit to an existing invoice that
+// has no payment yet (e.g. a repair invoice just created from a ticket).
+// Recomputes totals like addInvoiceLine, so taxes follow the discount.
+function applyLoyaltyCredit({ invoice_id }, actor) {
+  return tx(() => {
+    const inv = getInvoice(invoice_id);
+    if (inv.status === 'void') throw new AppError('Invoice is void');
+    if (!inv.customer_id) throw new AppError('Attach a customer to use the loyalty credit');
+    if (inv.paid > 0) throw new AppError('Loyalty credit can only be applied before any payment');
+    if (inv.loyalty_credit_used > 0) throw new AppError('Loyalty credit already applied to this invoice');
+    const bal = money(get('SELECT loyalty_credit FROM customers WHERE id = ?', inv.customer_id)?.loyalty_credit);
+    if (!(bal > 0)) throw new AppError('No loyalty credit available for this customer');
+    const used = Math.min(bal, Math.max(0, money(inv.subtotal - inv.discount)));
+    if (!(used > 0)) throw new AppError('The loyalty credit does not apply to a $0 sale');
+    const s = getSettings();
+    const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
+    const totals = calcTotals(lines, money(inv.discount) + used, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    run('UPDATE invoices SET discount = ?, tax = ?, tax1 = ?, tax2 = ?, total = ?, loyalty_credit_used = ? WHERE id = ?',
+      totals.discount, totals.tax, totals.tax1, totals.tax2, totals.total, used, inv.id);
+    run('UPDATE customers SET loyalty_credit = loyalty_credit - ? WHERE id = ?', used, inv.customer_id);
+    syncPaid(inv.id);
+    loyaltyCountPaid(inv.id, actor); // a credit that covers everything still counts as the visit
+    audit(actor?.name, 'loyalty.credit_used', { customer_id: inv.customer_id, invoice: inv.number, amount: used });
+    return getInvoice(inv.id);
   });
 }
 function voidInvoice(id, actor) {
@@ -773,6 +887,12 @@ function voidInvoice(id, actor) {
       const bal = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id)?.store_credit || 0;
       if (granted > 0 && bal < granted - 0.004) throw new AppError(`Can't void: ${granted.toFixed(2)} of this ticket's deposit became store credit and the customer has already used ${money(granted - bal).toFixed(2)} of it. Void the invoice that used the credit first, or adjust the customer's store credit.`);
     }
+    // Loyalty: if this invoice granted a credit the customer already spent,
+    // voiding would hand it out twice — same guard as excess deposits.
+    if (inv.customer_id && inv.loyalty_credit_granted > 0) {
+      const bal = money(get('SELECT loyalty_credit FROM customers WHERE id = ?', inv.customer_id)?.loyalty_credit);
+      if (bal < inv.loyalty_credit_granted - 0.004) throw new AppError(`Can't void: this invoice granted a ${inv.loyalty_credit_granted.toFixed(2)} loyalty credit and the customer has already used it. Void the invoice that used the credit first.`);
+    }
     // Return stock for retail lines (parts copied from a ticket stay on the ticket).
     for (const l of inv.lines) {
       if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: l.qty, reason: 'Void', ref: inv.number }, actor);
@@ -780,6 +900,21 @@ function voidInvoice(id, actor) {
     // Store credit spent on this invoice goes back to the customer.
     const credit = money(inv.payments.filter((p) => p.method === 'store_credit').reduce((a, p) => a + p.amount, 0));
     if (credit > 0 && inv.customer_id) run('UPDATE customers SET store_credit = store_credit + ? WHERE id = ?', credit, inv.customer_id);
+    // Loyalty reversal: credit spent here goes back, a counted purchase is
+    // un-counted, and a granted-but-unspent credit is taken back.
+    if (inv.customer_id && (inv.loyalty_credit_used > 0 || inv.loyalty_counted)) {
+      const c = get('SELECT loyalty_purchases, loyalty_credit FROM customers WHERE id = ?', inv.customer_id);
+      if (c) {
+        let purchases = int(c.loyalty_purchases);
+        let credit = money(c.loyalty_credit) + money(inv.loyalty_credit_used);
+        if (inv.loyalty_counted) {
+          if (inv.loyalty_credit_granted > 0) { credit = money(credit - inv.loyalty_credit_granted); purchases = Math.min(LOYALTY_GOAL - 1, purchases + LOYALTY_GOAL - 1); }
+          else purchases = Math.max(0, purchases - 1);
+        }
+        run('UPDATE customers SET loyalty_purchases = ?, loyalty_credit = ? WHERE id = ?', purchases, Math.max(0, money(credit)), inv.customer_id);
+        audit(actor?.name, 'loyalty.void_reversal', { customer_id: inv.customer_id, invoice: inv.number });
+      }
+    }
     run("UPDATE invoices SET status = 'void' WHERE id = ?", inv.id);
     if (inv.ticket_id) {
       run('UPDATE tickets SET invoice_id = NULL WHERE id = ?', inv.ticket_id);
@@ -1092,12 +1227,12 @@ function dashboard() {
 module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
-  searchCustomers, getCustomer, saveCustomer, addStoreCredit,
+  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, publicLoyalty, LOYALTY_GOAL, LOYALTY_CREDIT,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine, applyLoyaltyCredit,
   listPOs, getPO, createPO, setPOStatus, receivePO, addTicketPartRequest, partsOrderList,
   listAppointments, bookAppointment, bookPublicAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,

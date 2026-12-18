@@ -35,6 +35,7 @@ add('POST', '/setup', 'public', (c) => {
 add('POST', '/login', 'public', (c) => { const u = A.login(c.body.email, c.body.password, c.ip); c.login(u.id); return u; });
 add('POST', '/logout', 'tech', (c) => { if (c.user.id) A.endSessions(c.user.id); c.logout(); return { ok: true }; });
 add('GET', '/track/:code', 'public', (c) => S.publicTicket(c.params.code));
+add('GET', '/loyalty/:code', 'public', (c) => S.publicLoyalty(c.params.code));
 
 // ---- public booking from the shop website (stationcell.ca)
 // The website is static, so its form posts here directly. Only the shop's
@@ -90,6 +91,7 @@ add('POST', '/customers', 'tech', (c) => S.saveCustomer(c.body));
 add('GET', '/customers/:id', 'tech', (c) => S.getCustomer(c.id));
 add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(c.body, c.id));
 add('POST', '/customers/:id/store-credit', 'manager', (c) => S.addStoreCredit({ ...c.body, customer_id: c.id }, c.user));
+add('GET', '/customers/:id/loyalty', 'tech', (c) => S.getLoyalty(c.id));
 
 add('GET', '/tickets', 'tech', (c) => S.listTickets({ ...c.query, open: c.query.open === '1', assigned_to: c.query.assigned_to ? Number(c.query.assigned_to) : null, customer_id: c.query.customer_id ? Number(c.query.customer_id) : null }));
 add('POST', '/tickets', 'tech', (c) => S.createTicket(c.body, c.user));
@@ -130,6 +132,7 @@ add('POST', '/invoices', 'tech', (c) => S.createInvoice(c.body, c.user));
 add('GET', '/invoices/:id', 'tech', (c) => S.getInvoice(c.params.id));
 add('POST', '/invoices/:id/payments', 'tech', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/lines', 'tech', (c) => S.addInvoiceLine({ ...c.body, invoice_id: c.id }, c.user));
+add('POST', '/invoices/:id/loyalty-credit', 'tech', (c) => S.applyLoyaltyCredit({ invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/void', 'manager', (c) => S.voidInvoice(c.id, c.user));
 
 add('GET', '/purchase-orders', 'manager', () => S.listPOs());

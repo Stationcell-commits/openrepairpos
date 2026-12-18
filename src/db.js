@@ -144,6 +144,21 @@ const MIGRATIONS = [
   ALTER TABLE purchase_orders ADD COLUMN source TEXT NOT NULL DEFAULT '';
   ALTER TABLE po_lines ADD COLUMN ticket_id INTEGER REFERENCES tickets(id);
   `,
+  // Digital loyalty card: every 5 paid purchases (repairs included) earn a
+  // $20 credit for a later invoice. The counter and the credit balance live
+  // on the customer; each invoice remembers whether it counted, whether it
+  // granted the credit, and how much credit it used, so voiding can undo
+  // exactly what that invoice did and the credit can never be spent twice.
+  // loyalty_code is the unguessable key of the public balance page/QR.
+  `
+  ALTER TABLE customers ADD COLUMN loyalty_purchases INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE customers ADD COLUMN loyalty_credit REAL NOT NULL DEFAULT 0;
+  ALTER TABLE customers ADD COLUMN loyalty_code TEXT;
+  CREATE UNIQUE INDEX idx_customers_loyalty_code ON customers(loyalty_code);
+  ALTER TABLE invoices ADD COLUMN loyalty_counted INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN loyalty_credit_granted REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN loyalty_credit_used REAL NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

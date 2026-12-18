@@ -22,6 +22,7 @@ async function handle(request, serveAsset, ip = '') {
   else if (path.startsWith('/api/')) res = await handleApi(request, path.slice(4), ip);
   else if (path === '/mcp' || path.startsWith('/mcp/')) res = await handleMcp(request, path);
   else if (path.startsWith('/track/')) res = await serveAsset('/track.html', request);
+  else if (path.startsWith('/loyalty/')) res = await serveAsset('/loyalty.html', request);
   else res = await serveAsset(path === '/' ? '/index.html' : path, request);
 
   const out = new Response(res.body, res);
