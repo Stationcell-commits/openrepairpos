@@ -22,7 +22,9 @@
   "keep_vars": true,
   "vars": {
     // Password hashing strength (PBKDF2-SHA256). Runs inside the Durable Object, which has a generous CPU budget.
-    "PASSWORD_ITERATIONS": "100000"
+    "PASSWORD_ITERATIONS": "100000",
+    "GOOGLE_WALLET_ISSUER_ID": "3388000000023268733",
+    "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL": "stationcell-wallet@stationcell.iam.gserviceaccount.com"
   },
 
   // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → openrepairpos → Settings → Variables):
