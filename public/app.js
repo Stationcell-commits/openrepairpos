@@ -166,13 +166,13 @@ function renderLogin(name) {
 
 // ------------------------------------------------------------------ router & layout
 const NAV = [
-  ['#/', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'],
+  ['#/', 'Dashboard', 'tech'], ['#/tickets', 'Tickets', 'tech'], ['#/pos', 'Point of Sale', 'tech'], ['#/customers', 'Customers', 'tech'], ['#/loyalty', 'Fidélité', 'tech'],
   ['#/invoices', 'Invoices', 'tech'], ['#/appointments', 'Appointments', 'tech'], ['#/inventory', 'Inventory', 'tech'],
   ['#/prices', 'Repair Prices', 'tech'], ['#/purchase-orders', 'Purchase Orders', 'manager'], ['#/reports', 'Reports', 'manager'], ['#/settings', 'Settings', 'admin'],
 ];
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
-  [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
+  [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/loyalty$/, pageLoyalty], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
   [/^\/reports$/, pageReports], [/^\/settings(?:\/(\w+))?$/, pageSettings],
@@ -827,6 +827,26 @@ async function pageCustomers(el) {
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
   $('#new').onclick = () => editCustomer(null, (c) => (location.hash = '#/customers/' + c.id));
+  load();
+}
+// Loyalty members: only customers who created a card, richest balance first.
+// Header totals cover every card (they stay put while searching); clicking a
+// row opens the existing customer file.
+async function pageLoyalty(el) {
+  el.innerHTML = pageTop('Fidélité') + `
+  <div class="grid g3" id="loy-totals"></div>
+  <div class="card"><input id="q" placeholder="Rechercher un nom, un téléphone, un courriel…" autofocus><div id="res" style="margin-top:10px"></div>
+  <div class="small muted" style="margin-top:8px">1 $ dépensé avant taxes = 1 point · 100 points = 10 $ de rabais. Seuls les clients qui ont créé leur carte apparaissent ici.</div></div>`;
+  const load = async () => {
+    const { members, totals } = await GET('/loyalty-members?q=' + encodeURIComponent($('#q').value));
+    $('#loy-totals').innerHTML = `
+    <div class="card stat"><div class="n">${totals.cards}</div><div class="l">Cartes de fidélité</div></div>
+    <div class="card stat"><div class="n">${totals.points}</div><div class="l">Points en circulation</div></div>
+    <div class="card stat"><div class="n">${money(totals.redeemable)}</div><div class="l">Rabais total disponible</div></div>`;
+    $('#res').innerHTML = members.length ? `<div class="table-wrap"><table><tr><th>Client</th><th>Téléphone</th><th>Courriel</th><th class="right">Points</th><th class="right">Rabais disponible</th></tr>${members.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="right"><b>${c.points}</b></td><td class="right">${c.redeemable > 0 ? `<b>${money(c.redeemable)}</b>` : money(0)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Aucune carte de fidélité pour cette recherche.</div>';
+    bindRows(el);
+  };
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
   load();
 }
 async function pageCustomer(el, id) {
