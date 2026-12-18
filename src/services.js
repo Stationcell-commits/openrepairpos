@@ -227,10 +227,9 @@ function saveCustomer(data, id = null) {
 // earned when an invoice becomes fully paid; taxes never earn points, and
 // neither does the part paid with a loyalty discount). Every 100 points
 // redeem for $10 off a later invoice, in whole $10 tranches. At redemption
-// taxes are still computed on the full pre-tax amount (ordinary discounts
-// aside): the $10 tranches come off the tax-included total, so the customer
-// always pays the taxes on the covered part — the total floor is the taxes
-// due, never $0 on a taxable sale.
+// the tranches come off the pre-tax amount (like an ordinary discount) and
+// taxes are computed on what remains, so a $10 item paid with 100 points
+// costs $0 in total.
 const LOYALTY_POINTS_PER_REWARD = 100;
 const LOYALTY_REWARD = 10;
 function loyaltyOf(c) {
@@ -364,7 +363,7 @@ function queueWalletSync(customerId) {
 // mirroring calcTotals, so taxes never earn points either way.
 function loyaltyEarnBase(inv) {
   // inv.discount holds ordinary discounts only; the loyalty discount lives
-  // in loyalty_credit_used and is deducted after taxes, so subtract both.
+  // in loyalty_credit_used, so subtract both to get the paid pre-tax part.
   const totalDiscount = money(inv.discount + (inv.loyalty_credit_used || 0));
   const afterDiscount = Math.max(0, money(inv.subtotal - totalDiscount));
   if (!inv.tax_inclusive || !(inv.subtotal > 0)) return afterDiscount;
@@ -818,9 +817,8 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       };
     });
     // Loyalty points redeem in whole $10 tranches (100 points each), taken
-    // off the tax-included total: taxes stay computed on the full amount
-    // (ordinary discount aside), so the customer still pays the taxes on
-    // the covered part. The amount is decided by the server from the points,
+    // off the pre-tax amount like an ordinary discount: taxes are computed
+    // on what remains. The amount is decided by the server from the points,
     // never by the client, and the points are deducted in this same
     // transaction so they cannot be spent on two invoices.
     let loyaltyUsed = 0; let loyaltyPointsUsed = 0;
@@ -834,11 +832,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         ? 'Il faut au moins 100 points de fidélité pour un rabais de 10 $'
         : 'Le rabais de fidélité ne s\'applique pas à une vente de moins de 10 $');
     }
-    const totals = calcTotals(norm, money(discount), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
-    totals.total = money(totals.total - loyaltyUsed); // loyalty comes off after taxes
+    const totals = calcTotals(norm, money(money(discount) + loyaltyUsed), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
     const number = nextNumber('invoices', s.invoice_prefix);
     const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by, loyalty_credit_used, loyalty_points_used) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null, loyaltyUsed, loyaltyPointsUsed);
+      number, customer_id, ticket_id, totals.subtotal, money(totals.discount - loyaltyUsed), totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null, loyaltyUsed, loyaltyPointsUsed);
     if (loyaltyUsed > 0) {
       run('UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?', loyaltyPointsUsed, customer_id);
       audit(actor?.name, 'loyalty.points_used', { customer_id, invoice: number, amount: loyaltyUsed, points: loyaltyPointsUsed });
@@ -904,8 +901,8 @@ function addInvoiceLine({ invoice_id, item_id = null, description = '', qty = 1,
     if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: -line.qty, reason: 'Sale', ref: inv.number }, actor);
     const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
     const s = getSettings();
-    const totals = calcTotals(lines, inv.discount, Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
-    run('UPDATE invoices SET subtotal = ?, tax = ?, tax1 = ?, tax2 = ?, total = ? WHERE id = ?', totals.subtotal, totals.tax, totals.tax1, totals.tax2, money(totals.total - (inv.loyalty_credit_used || 0)), inv.id);
+    const totals = calcTotals(lines, money(inv.discount + (inv.loyalty_credit_used || 0)), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    run('UPDATE invoices SET subtotal = ?, tax = ?, tax1 = ?, tax2 = ?, total = ? WHERE id = ?', totals.subtotal, totals.tax, totals.tax1, totals.tax2, totals.total, inv.id);
     syncPaid(inv.id);
     audit(actor?.name, 'invoice.add_line', { invoice: inv.number, line: line.description });
     if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Added to invoice ${inv.number}: ${line.description} × ${line.qty}` }, actor);
@@ -965,7 +962,7 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
 }
 // Redeem the customer's loyalty points (whole $10 tranches) on an invoice that
 // has no payment yet (e.g. a repair invoice just created from a ticket).
-// Taxes stay computed on the full amount; the tranches come off the total.
+// The tranches come off the pre-tax amount; taxes follow the remainder.
 function applyLoyaltyCredit({ invoice_id }, actor) {
   return tx(() => {
     const inv = getInvoice(invoice_id);
@@ -980,9 +977,9 @@ function applyLoyaltyCredit({ invoice_id }, actor) {
       : 'Le rabais de fidélité ne s\'applique pas à une vente de moins de 10 $');
     const s = getSettings();
     const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
-    const totals = calcTotals(lines, money(inv.discount), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    const totals = calcTotals(lines, money(inv.discount + used), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
     run('UPDATE invoices SET discount = ?, tax = ?, tax1 = ?, tax2 = ?, total = ?, loyalty_credit_used = ?, loyalty_points_used = ? WHERE id = ?',
-      totals.discount, totals.tax, totals.tax1, totals.tax2, money(totals.total - used), used, pointsUsed, inv.id);
+      money(totals.discount - used), totals.tax, totals.tax1, totals.tax2, totals.total, used, pointsUsed, inv.id);
     run('UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?', pointsUsed, inv.customer_id);
     syncPaid(inv.id);
     loyaltyEarnPaid(inv.id, actor); // fully covered by points: the rest earns nothing, taxes excluded

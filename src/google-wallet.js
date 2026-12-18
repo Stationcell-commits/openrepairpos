@@ -58,7 +58,7 @@ function loyaltyClass(settings, cfg, origin) {
     localizedProgramName: { defaultValue: { language: 'fr-CA', value: 'Fidélité' } },
     textModulesData: [{
       header: 'Comment ça marche',
-      body: '1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Taxes calculées sur le prix plein, rabais déduit du total.',
+      body: '1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Rabais appliqué avant taxes.',
     }],
   };
   if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: issuer } } };
