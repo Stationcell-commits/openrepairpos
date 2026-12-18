@@ -92,6 +92,7 @@ add('GET', '/customers/:id', 'tech', (c) => S.getCustomer(c.id));
 add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(c.body, c.id));
 add('POST', '/customers/:id/store-credit', 'manager', (c) => S.addStoreCredit({ ...c.body, customer_id: c.id }, c.user));
 add('GET', '/customers/:id/loyalty', 'tech', (c) => S.getLoyalty(c.id));
+add('GET', '/customers/by-loyalty/:code', 'tech', (c) => S.findCustomerByLoyaltyCode(c.params.code));
 
 add('GET', '/tickets', 'tech', (c) => S.listTickets({ ...c.query, open: c.query.open === '1', assigned_to: c.query.assigned_to ? Number(c.query.assigned_to) : null, customer_id: c.query.customer_id ? Number(c.query.customer_id) : null }));
 add('POST', '/tickets', 'tech', (c) => S.createTicket(c.body, c.user));

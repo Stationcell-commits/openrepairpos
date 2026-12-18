@@ -257,6 +257,19 @@ function getLoyalty(customerId) {
   if (!c) throw notFound('Customer');
   return { ...loyaltyOf(c), code: ensureLoyaltyCode(customerId) };
 }
+// Till scan: the loyalty card barcode encodes the loyalty code; a barcode
+// scanner types it like a keyboard. Staff-only lookup returning the customer
+// to attach to the sale, with the loyalty counter/credit the POS displays.
+function findCustomerByLoyaltyCode(code) {
+  const clean = String(code || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{18}$/.test(clean)) throw new AppError('Code de fidélité invalide');
+  const c = get('SELECT * FROM customers WHERE loyalty_code = ?', clean);
+  if (!c) throw notFound('Loyalty card');
+  return {
+    id: c.id, first_name: c.first_name, last_name: c.last_name, phone: c.phone, email: c.email,
+    loyalty_purchases: loyaltyOf(c).purchases, loyalty_credit: loyaltyOf(c).credit, loyalty: loyaltyOf(c),
+  };
+}
 // Public balance by code: first name and loyalty numbers only, never phone,
 // email or purchase history.
 async function publicLoyalty(code, origin = '') {
@@ -1250,7 +1263,7 @@ function dashboard() {
 module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
-  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, publicLoyalty, LOYALTY_GOAL, LOYALTY_CREDIT,
+  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, findCustomerByLoyaltyCode, publicLoyalty, LOYALTY_GOAL, LOYALTY_CREDIT,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
