@@ -3,7 +3,8 @@
 //   GOOGLE_WALLET_ISSUER_ID            numeric issuer id from the Google Pay & Wallet console
 //   GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL  service account authorized as Developer on the issuer
 //   GOOGLE_WALLET_PRIVATE_KEY          that service account's PEM private key (\n-escaped is fine)
-//   GOOGLE_WALLET_LOGO_URL             optional public https logo (defaults to <public_url>/logo.png)
+//   GOOGLE_WALLET_LOGO_URL             optional public https square logo (defaults to <public_url>/wallet-logo.png)
+//   GOOGLE_WALLET_HERO_URL             optional public https hero banner (defaults to <public_url>/wallet-hero.png)
 //   GOOGLE_WALLET_CLASS_SUFFIX         optional, defaults to "loyalty_card"
 // No new dependency: JWTs are signed RS256 with WebCrypto, which exists on
 // both Node.js and Cloudflare Workers. The class and the customer's object
@@ -37,22 +38,31 @@ async function signJwt(claims, cfg) {
 // One template for every customer. reviewStatus UNDER_REVIEW is required
 // while the issuer is in demo mode; Google flips it on approval.
 function loyaltyClass(settings, cfg, origin) {
+  const base = origin ? origin.replace(/\/$/, '') : '';
+  // Square icon-only logo: Google crops the program logo into a circle, so a
+  // wide wordmark gets squeezed. wallet-logo.png is square with margin.
   const logo = String(process.env.GOOGLE_WALLET_LOGO_URL || '').trim()
-    || (origin ? `${origin.replace(/\/$/, '')}/logo.png` : '');
+    || (base ? `${base}/wallet-logo.png` : '');
+  const hero = String(process.env.GOOGLE_WALLET_HERO_URL || '').trim()
+    || (base ? `${base}/wallet-hero.png` : '');
+  const issuer = /^stationcell$/i.test(String(settings.store_name || '').trim())
+    ? 'StationCell' : (settings.store_name || 'StationCell');
   const cls = {
     id: cfg.classId,
-    issuerName: settings.store_name || 'StationCell',
-    programName: `Carte de fidélité ${settings.store_name || ''}`.trim(),
+    issuerName: issuer,
+    // Short program name: Wallet renders it as the big card title.
+    programName: 'Fidélité',
     reviewStatus: 'UNDER_REVIEW',
     hexBackgroundColor: '#111111',
-    localizedIssuerName: { defaultValue: { language: 'fr-CA', value: settings.store_name || 'StationCell' } },
-    localizedProgramName: { defaultValue: { language: 'fr-CA', value: `Carte de fidélité ${settings.store_name || ''}`.trim() } },
+    localizedIssuerName: { defaultValue: { language: 'fr-CA', value: issuer } },
+    localizedProgramName: { defaultValue: { language: 'fr-CA', value: 'Fidélité' } },
     textModulesData: [{
       header: 'Comment ça marche',
       body: 'Après 5 achats payés, réparations comprises, vous recevez 20 $ de crédit à appliquer sur un prochain achat ou une réparation en boutique.',
     }],
   };
-  if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: settings.store_name || 'Logo' } } };
+  if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: issuer } } };
+  if (/^https:\/\//.test(hero)) cls.heroImage = { sourceUri: { uri: hero }, contentDescription: { defaultValue: { language: 'fr-CA', value: `${issuer} — 5 achats = 20 $ gratuit` } } };
   return cls;
 }
 
