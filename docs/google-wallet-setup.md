@@ -27,9 +27,11 @@ Nothing is sent to Google until the three variables in step 4 are set.
    - `GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL` = the service account email
    - `GOOGLE_WALLET_PRIVATE_KEY` = the `private_key` value from the JSON
      file, as a **secret** (the `\n` escapes in the JSON are fine as-is)
-   - Optional: `GOOGLE_WALLET_LOGO_URL` = a public https logo image
-     (defaults to `<public_url>/logo.png`; Google requires a logo on the
-     pass, so set this if the till has no public logo yet).
+   - Optional: `GOOGLE_WALLET_LOGO_URL` = a public https **square** logo
+     (defaults to `<public_url>/wallet-logo.png`, the square icon shipped
+     in `public/`; Google crops the logo into a circle, so never point it
+     at a wide wordmark) and `GOOGLE_WALLET_HERO_URL` = hero banner
+     (defaults to `<public_url>/wallet-hero.png`).
 
 ## Demo mode, then publishing
 
