@@ -71,7 +71,7 @@ function loyaltyClass(settings, cfg, origin) {
 function loyaltyObject(customer, loyalty, cfg, origin) {
   const page = origin ? `${origin.replace(/\/$/, '')}/loyalty/${customer.loyalty_code}` : '';
   const obj = {
-    id: `${cfg.issuerId}.loyalty_${customer.loyalty_code}`,
+    id: `${cfg.issuerId}.loyalty_v2_${customer.loyalty_code}`,
     classId: cfg.classId,
     state: 'ACTIVE',
     accountId: customer.loyalty_code,
