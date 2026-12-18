@@ -272,6 +272,42 @@ function getLoyalty(customerId) {
   if (!c) throw notFound('Customer');
   return { ...loyaltyOf(c), code: ensureLoyaltyCode(customerId) };
 }
+// Staff loyalty list: only customers who actually have a card (loyalty_code
+// created, e.g. via the website signup or the customer page), richest
+// balance first. Totals always cover every card, even while searching, so
+// the header shows the points/discounts in circulation. The loyalty code
+// itself is never returned here (device passcodes rule: it is a bearer key
+// for the public balance page, staff open the customer file for it).
+function listLoyaltyMembers({ q = '', limit = 500 } = {}) {
+  const like = `%${String(q).trim()}%`;
+  const digits = String(q).replace(/\D/g, '');
+  const rows = all(
+    `SELECT id, first_name, last_name, phone, email, loyalty_points
+     FROM customers
+     WHERE loyalty_code IS NOT NULL AND loyalty_code <> ''
+       AND (? = '' OR (first_name || ' ' || last_name) LIKE ? OR email LIKE ?
+        OR (? <> '' AND replace(replace(replace(replace(phone,'-',''),' ',''),'(',''),')','') LIKE ?))
+     ORDER BY loyalty_points DESC, first_name, last_name, id LIMIT ?`,
+    String(q).trim(), like, like, digits, `%${digits}%`, lim(limit, 500),
+  );
+  const members = rows.map((c) => {
+    const loyalty = loyaltyOf(c);
+    return {
+      id: c.id, first_name: c.first_name, last_name: c.last_name,
+      phone: c.phone, email: c.email,
+      points: loyalty.points, redeemable: loyalty.redeemable,
+    };
+  });
+  const t = get(
+    `SELECT COUNT(*) AS cards, COALESCE(SUM(MAX(loyalty_points, 0)), 0) AS points,
+            COALESCE(SUM((MAX(loyalty_points, 0) / ${LOYALTY_POINTS_PER_REWARD}) * ${LOYALTY_REWARD}), 0) AS redeemable
+     FROM customers WHERE loyalty_code IS NOT NULL AND loyalty_code <> ''`,
+  );
+  return {
+    members,
+    totals: { cards: int(t.cards), points: int(t.points), redeemable: money(t.redeemable) },
+  };
+}
 // Till scan: the loyalty card barcode encodes the loyalty code; a barcode
 // scanner types it like a keyboard. Staff-only lookup returning the customer
 // to attach to the sale, with the loyalty counter/credit the POS displays.
@@ -1333,7 +1369,7 @@ function dashboard() {
 module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
-  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, findCustomerByLoyaltyCode, publicLoyalty, registerPublicLoyalty, LOYALTY_POINTS_PER_REWARD, LOYALTY_REWARD,
+  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, listLoyaltyMembers, findCustomerByLoyaltyCode, publicLoyalty, registerPublicLoyalty, LOYALTY_POINTS_PER_REWARD, LOYALTY_REWARD,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
