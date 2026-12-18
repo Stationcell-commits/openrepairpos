@@ -4,7 +4,7 @@
 //   GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL  service account authorized as Developer on the issuer
 //   GOOGLE_WALLET_PRIVATE_KEY          that service account's PEM private key (\n-escaped is fine)
 //   GOOGLE_WALLET_LOGO_URL             optional public https square logo (defaults to <public_url>/wallet-logo.png)
-//   GOOGLE_WALLET_HERO_URL             optional public https hero banner (defaults to <public_url>/wallet-hero.png)
+//   GOOGLE_WALLET_HERO_URL             optional public https hero banner (defaults to <public_url>/wallet-hero-points.png)
 //   GOOGLE_WALLET_CLASS_SUFFIX         optional, defaults to "loyalty_card"
 // No new dependency: JWTs are signed RS256 with WebCrypto, which exists on
 // both Node.js and Cloudflare Workers. The class and the customer's object
@@ -44,7 +44,7 @@ function loyaltyClass(settings, cfg, origin) {
   const logo = String(process.env.GOOGLE_WALLET_LOGO_URL || '').trim()
     || (base ? `${base}/wallet-logo.png` : '');
   const hero = String(process.env.GOOGLE_WALLET_HERO_URL || '').trim()
-    || (base ? `${base}/wallet-hero.png` : '');
+    || (base ? `${base}/wallet-hero-points.png` : '');
   const issuer = /^stationcell$/i.test(String(settings.store_name || '').trim())
     ? 'StationCell' : (settings.store_name || 'StationCell');
   const cls = {
@@ -73,7 +73,7 @@ function loyaltyClass(settings, cfg, origin) {
 function loyaltyObject(customer, loyalty, cfg, origin) {
   const page = origin ? `${origin.replace(/\/$/, '')}/loyalty/${customer.loyalty_code}` : '';
   const obj = {
-    id: `${cfg.issuerId}.loyalty_v4_${customer.loyalty_code}`,
+    id: `${cfg.issuerId}.loyalty_v5_${customer.loyalty_code}`,
     classId: cfg.classId,
     state: 'ACTIVE',
     accountId: customer.loyalty_code,
