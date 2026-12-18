@@ -456,6 +456,51 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.match(appJs, /Appliquer le crédit de fidélité/);
   });
 
+  await t.test('google wallet: no button without credentials, signed save link with them', async () => {
+    const gc = (await call('POST', '/api/customers', { first_name: 'Wallet', phone: '514-555-0177' })).body;
+    const gloy = (await call('GET', `/api/customers/${gc.id}/loyalty`)).body;
+    // Not configured in this test environment: no link, page still works.
+    const pub = (await call('GET', `/api/loyalty/${gloy.code}`, null, { cookie: '' })).body;
+    assert.equal(pub.google_wallet_url, null);
+    assert.ok(!JSON.stringify(pub).includes('514-555-0177'));
+    // With a (throwaway) service-account key, the module signs a real RS256
+    // savetowallet JWT carrying the class + this customer's object.
+    const crypto = require('node:crypto');
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    process.env.GOOGLE_WALLET_ISSUER_ID = '3388000000012345678';
+    process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL = 'wallet@test.iam.gserviceaccount.com';
+    process.env.GOOGLE_WALLET_PRIVATE_KEY = privateKey.export({ type: 'pkcs8', format: 'pem' }).replace(/\n/g, '\\n');
+    try {
+      const gw = require('../src/google-wallet');
+      assert.equal(gw.configured(), true);
+      const url = await gw.saveUrl(
+        { first_name: 'Wallet', loyalty_code: gloy.code },
+        { purchases: 3, goal: 5, credit: 20 },
+        { store_name: 'StationCell' }, 'https://openrepairpos.example');
+      assert.ok(url.startsWith('https://pay.google.com/gp/v/save/'));
+      const [h, body, sig] = url.split('/').pop().split('.');
+      const claims = JSON.parse(Buffer.from(body, 'base64url').toString());
+      assert.equal(claims.typ, 'savetowallet');
+      assert.equal(claims.iss, 'wallet@test.iam.gserviceaccount.com');
+      assert.equal(claims.payload.loyaltyClasses[0].id, '3388000000012345678.loyalty_card');
+      assert.equal(claims.payload.loyaltyClasses[0].reviewStatus, 'UNDER_REVIEW');
+      const obj = claims.payload.loyaltyObjects[0];
+      assert.equal(obj.id, `3388000000012345678.loyalty_${gloy.code}`);
+      assert.equal(obj.loyaltyPoints.balance.string, '3/5');
+      assert.equal(obj.secondaryLoyaltyPoints.balance.string, '20.00 $');
+      assert.ok(!JSON.stringify(claims).includes('514-555-0177'));
+      const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h}.${body}`), publicKey, Buffer.from(sig, 'base64url'));
+      assert.equal(ok, true);
+      // The public endpoint now offers the button link.
+      const pub2 = (await call('GET', `/api/loyalty/${gloy.code}`, null, { cookie: '' })).body;
+      assert.ok(pub2.google_wallet_url.startsWith('https://pay.google.com/gp/v/save/'));
+    } finally {
+      delete process.env.GOOGLE_WALLET_ISSUER_ID;
+      delete process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL;
+      delete process.env.GOOGLE_WALLET_PRIVATE_KEY;
+    }
+  });
+
   await t.test('sign out ends the session', async () => {
     const saved = cookie;
     await call('POST', '/api/logout');
