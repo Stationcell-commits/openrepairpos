@@ -19,6 +19,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Shop"] }],
 
+  "keep_vars": true,
   "vars": {
     // Password hashing strength (PBKDF2-SHA256). Runs inside the Durable Object, which has a generous CPU budget.
     "PASSWORD_ITERATIONS": "100000"
