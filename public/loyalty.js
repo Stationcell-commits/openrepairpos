@@ -11,7 +11,7 @@ fetch('/api/loyalty/' + encodeURIComponent(code)).then((r) => r.ok ? r.json() : 
     <div class="card"><h2>Fidélité : ${l.points} points</h2>
       <p class="small muted">1 $ dépensé avant taxes = 1 point, réparations comprises. <b>100 points = ${esc(money(l.reward, l.currency))} de rabais.</b></p>
       ${l.redeemable > 0
-        ? `<div class="hr"></div><p>Rabais disponible</p><div class="credit">${esc(money(l.redeemable, l.currency))}</div><p class="muted">À appliquer sur votre prochain achat ou réparation en boutique, par tranche de ${esc(money(l.reward, l.currency))} (taxes calculées sur le prix plein).</p>`
+        ? `<div class="hr"></div><p>Rabais disponible</p><div class="credit">${esc(money(l.redeemable, l.currency))}</div><p class="muted">À appliquer sur votre prochain achat ou réparation en boutique, par tranche de ${esc(money(l.reward, l.currency))} (rabais appliqué avant taxes).</p>`
         : `<p>Plus que <b>${l.points_to_next} point${l.points_to_next > 1 ? 's' : ''}</b> avant votre rabais de ${esc(money(l.reward, l.currency))}.</p>`}
       ${l.google_wallet_url ? `<div class="hr"></div><a class="walletbtn" href="${esc(l.google_wallet_url)}">Ajouter à Google Wallet</a><p class="small muted">Android : gardez votre carte de fidélité dans votre portefeuille Google, elle se met à jour après chaque achat.</p>` : ''}
       <div class="hr"></div><p><b>Présentez ce code-barres à la caisse</b></p>
