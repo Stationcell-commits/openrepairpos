@@ -25,7 +25,7 @@
     "PASSWORD_ITERATIONS": "100000",
     "GOOGLE_WALLET_ISSUER_ID": "3388000000023268733",
     "GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL": "stationcell-wallet@stationcell.iam.gserviceaccount.com",
-    "GOOGLE_WALLET_CLASS_SUFFIX": "loyalty_card_v2"
+    "GOOGLE_WALLET_CLASS_SUFFIX": "loyalty_card_v3"
   },
 
   // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → openrepairpos → Settings → Variables):
