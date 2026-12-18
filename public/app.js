@@ -840,6 +840,8 @@ async function pageCustomer(el, id) {
     <div class="hr"></div><h3>Carte de fidélité</h3><div>${loyaltyLine(c)}</div>
     <div class="small muted" style="margin-top:4px">Après 5 achats payés (réparations comprises) : crédit de 20 $ sur un achat suivant.</div>
     <div style="width:120px;margin-top:8px">${qrSVG(loyaltyUrl)}</div>
+    <div style="background:#fff;padding:8px;border:1px solid var(--line);border-radius:8px;margin-top:8px">${window.code128SVG ? window.code128SVG(loyalty.code) : ''}<div style="text-align:center;font-family:monospace;letter-spacing:2px" class="small">${esc(loyalty.code)}</div></div>
+    <div class="small muted" style="margin-top:4px">Code-barres à scanner à la caisse (le client l'a aussi sur sa page de fidélité).</div>
     <div class="code">${esc(loyaltyUrl)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="copyloy">Copy</button><a class="btn sm" target="_blank" href="${esc(loyaltyUrl)}">Open</a></div>
     ${c.notes ? `<div class="hr"></div><h3>Notes</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Customer since ${d(c.created_at)}</div></div></div>`;
   bindRows(el);
@@ -1004,7 +1006,7 @@ async function pagePOS(el) {
   const normSec = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
       <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="secs" style="margin-top:10px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Sale</h2><div id="cust"></div><div class="hr"></div><div class="row" style="margin:8px 0;flex-wrap:wrap"><input id="mdesc" placeholder="Article manuel — description…" style="flex:1;min-width:140px"><input id="mprice" type="number" min="0" step="0.01" placeholder="Prix" style="width:110px"><button class="btn" id="madd">+ Ajouter</button></div><div id="cart"></div></div></div>`;
+    <div class="card"><h2>Sale</h2><input id="loyscan" placeholder="Scanner la carte de fidélité du client…" autocomplete="off" style="margin-bottom:8px"><div id="cust"></div><div class="hr"></div><div class="row" style="margin:8px 0;flex-wrap:wrap"><input id="mdesc" placeholder="Article manuel — description…" style="flex:1;min-width:140px"><input id="mprice" type="number" min="0" step="0.01" placeholder="Prix" style="width:110px"><button class="btn" id="madd">+ Ajouter</button></div><div id="cart"></div></div></div>`;
   const drawSecs = () => {
     $('#secs').innerHTML = [''].concat(sections).map((s) => `<button class="btn sm${section === s ? ' primary' : ''}" data-sec="${esc(s)}">${s === '' ? 'All' : esc(s)}</button>`).join('');
     $$('#secs [data-sec]', el).forEach((b) => (b.onclick = () => { section = b.dataset.sec; drawSecs(); tiles(); }));
@@ -1089,8 +1091,26 @@ async function pagePOS(el) {
     if ($('#loybtn')) $('#loybtn').onclick = () => { useLoyalty = !useLoyalty; showCust(customer); draw(); };
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
+  // Loyalty card scan: a barcode scanner types the code + Enter, like a
+  // keyboard. Works in the dedicated field and in the product search box
+  // (where the scanner usually lands), attaching the customer to the sale.
+  const scanLoyalty = async (raw) => {
+    const code = String(raw || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{18}$/.test(code)) return false;
+    try {
+      const c = await GET('/customers/by-loyalty/' + code);
+      useLoyalty = false; showCust(c); draw();
+      toast(`Client fidélité : ${c.first_name} ${c.last_name} — ${loyaltyLine(c).replace(/<[^>]+>/g, '')}`);
+    } catch { toast('Carte de fidélité introuvable', true); }
+    return true;
+  };
+  $('#loyscan').onkeydown = async (e) => {
+    if (e.key !== 'Enter') return;
+    const v = e.target.value; e.target.value = '';
+    if (!(await scanLoyalty(v))) toast('Code de fidélité invalide', true);
+  };
   $('#q').oninput = tiles;
-  $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
+  $('#q').onkeydown = async (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } else if (await scanLoyalty(code)) { e.target.value = ''; tiles(); } } };
   // Manual item: sell a product that is not in the inventory yet (temporary,
   // while the catalog is being entered). The line has no item, so it never
   // touches stock; the server taxes it like any other retail line.
