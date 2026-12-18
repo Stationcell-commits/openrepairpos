@@ -542,9 +542,9 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(claims.payload.loyaltyClasses[0].issuerName, 'StationCell');
       assert.equal(claims.payload.loyaltyClasses[0].programName, 'Fidélité');
       assert.equal(claims.payload.loyaltyClasses[0].programLogo.sourceUri.uri, 'https://openrepairpos.example/wallet-logo.png');
-      assert.equal(claims.payload.loyaltyClasses[0].heroImage.sourceUri.uri, 'https://openrepairpos.example/wallet-hero.png');
+      assert.equal(claims.payload.loyaltyClasses[0].heroImage.sourceUri.uri, 'https://openrepairpos.example/wallet-hero-points.png');
       const obj = claims.payload.loyaltyObjects[0];
-      assert.equal(obj.id, `3388000000012345678.loyalty_v4_${gloy.code}`);
+      assert.equal(obj.id, `3388000000012345678.loyalty_v5_${gloy.code}`);
       assert.equal(obj.loyaltyPoints.label, 'Points');
       assert.equal(obj.loyaltyPoints.balance.string, '260 pts');
       assert.equal(obj.secondaryLoyaltyPoints.balance.string, '20.00 $');
