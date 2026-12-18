@@ -58,7 +58,7 @@ function loyaltyClass(settings, cfg, origin) {
     localizedProgramName: { defaultValue: { language: 'fr-CA', value: 'Fidélité' } },
     textModulesData: [{
       header: 'Comment ça marche',
-      body: 'Nouvelle inscription : 10 % de rabais sur ton premier achat. Ensuite, 1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Rabais appliqué avant taxes.',
+      body: 'Nouvelle inscription : 10 % de rabais sur ton premier achat, jusqu’à 20 $. Ensuite, 1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Rabais appliqué avant taxes.',
     }],
   };
   if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: issuer } } };
@@ -84,7 +84,7 @@ function loyaltyObject(customer, loyalty, cfg, origin) {
   if (loyalty.welcome_discount_available) {
     obj.textModulesData = [{
       header: 'Rabais de bienvenue',
-      body: '10 % de rabais sur ton premier achat, une seule fois. Présente cette carte à la caisse; non cumulable avec un rabais en points.',
+      body: '10 % de rabais sur ton premier achat, jusqu’à 20 $, une seule fois. Présente cette carte à la caisse; non cumulable avec un rabais en points.',
     }];
   }
   if (page) {

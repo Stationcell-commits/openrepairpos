@@ -230,11 +230,12 @@ function saveCustomer(data, id = null) {
 // the tranches come off the pre-tax amount (like an ordinary discount) and
 // taxes are computed on what remains, so a $10 item paid with 100 points
 // costs $0 in total. Cards created since the welcome-offer migration also
-// carry a one-time 10% welcome discount for the first purchase (no expiry
-// for now); it never stacks with a points redemption on the same invoice.
+// carry a one-time 10% welcome discount for the first purchase, capped
+// at $20 (no expiry for now); it never stacks with a points redemption.
 const LOYALTY_POINTS_PER_REWARD = 100;
 const LOYALTY_REWARD = 10;
 const LOYALTY_WELCOME_PERCENT = 10;
+const LOYALTY_WELCOME_MAX = 20;
 function loyaltyOf(c) {
   const points = Math.max(0, int(c?.loyalty_points));
   return {
@@ -247,6 +248,7 @@ function loyaltyOf(c) {
       : LOYALTY_POINTS_PER_REWARD - (points % LOYALTY_POINTS_PER_REWARD),
     welcome_discount_available: !!int(c?.loyalty_welcome_available),
     welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
+    welcome_discount_max: LOYALTY_WELCOME_MAX,
     code: c?.loyalty_code || null,
   };
 }
@@ -259,8 +261,8 @@ function loyaltyRedemption(points, available) {
   );
   return { tranches, amount: tranches * LOYALTY_REWARD, pointsUsed: tranches * LOYALTY_POINTS_PER_REWARD };
 }
-// The 10% welcome discount is taken off the pre-tax amount left after any
-// ordinary discount, and taxes are computed on what remains. On a
+// The 10% welcome discount (capped at $20) is taken off the pre-tax
+// amount left after any ordinary discount; taxes on what remains. On a
 // tax-inclusive sale the prices already contain the taxes, so the pre-tax
 // base is pulled back out first; gross is what calcTotals must subtract
 // from the tax-inclusive prices to leave exactly that pre-tax discount
@@ -270,7 +272,7 @@ function loyaltyWelcomeDiscount(lines, discount, taxRate, taxRate2 = 0, taxInclu
   const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const ordinary = Math.min(Math.max(0, money(discount)), subtotal);
   if (!taxInclusive) {
-    const amount = money(Math.max(0, subtotal - ordinary) * LOYALTY_WELCOME_PERCENT / 100);
+    const amount = money(Math.min(LOYALTY_WELCOME_MAX, Math.max(0, subtotal - ordinary) * LOYALTY_WELCOME_PERCENT / 100));
     return { amount, gross: amount };
   }
   const rate = ((Number(taxRate) || 0) + (Number(taxRate2) || 0)) / 100;
@@ -278,7 +280,7 @@ function loyaltyWelcomeDiscount(lines, discount, taxRate, taxRate2 = 0, taxInclu
   const taxableAfter = Math.max(0, taxableBase - (subtotal ? ordinary * (taxableBase / subtotal) : 0));
   const preTaxTaxable = rate > 0 ? taxableAfter / (1 + rate) : taxableAfter;
   const preTaxBase = Math.max(0, afterOrdinary - taxableAfter + preTaxTaxable);
-  const amount = money(preTaxBase * LOYALTY_WELCOME_PERCENT / 100);
+  const amount = money(Math.min(LOYALTY_WELCOME_MAX, preTaxBase * LOYALTY_WELCOME_PERCENT / 100));
   const taxableShare = preTaxBase > 0 ? preTaxTaxable / preTaxBase : 0;
   return { amount, gross: money(amount + amount * taxableShare * rate) };
 }
@@ -348,6 +350,7 @@ function listLoyaltyMembers({ q = '', limit = 500 } = {}) {
       points: loyalty.points, redeemable: loyalty.redeemable,
       welcome_discount_available: loyalty.welcome_discount_available,
       welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
+      welcome_discount_max: LOYALTY_WELCOME_MAX,
     };
   });
   const t = get(
@@ -432,7 +435,7 @@ async function registerPublicLoyalty(body = {}, origin = '') {
     existing, first_name: c.first_name, code,
     loyalty_url: base ? `${base}/loyalty/${code}` : `/loyalty/${code}`,
     points: loyalty.points, points_per_reward: loyalty.points_per_reward, reward: loyalty.reward, redeemable: loyalty.redeemable, points_to_next: loyalty.points_to_next,
-    welcome_discount_available: loyalty.welcome_discount_available, welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
+    welcome_discount_available: loyalty.welcome_discount_available, welcome_discount_percent: LOYALTY_WELCOME_PERCENT, welcome_discount_max: LOYALTY_WELCOME_MAX,
     google_wallet_url: googleWalletUrl,
   };
 }
