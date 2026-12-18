@@ -173,6 +173,16 @@ const MIGRATIONS = [
   UPDATE invoices SET loyalty_points_earned = CAST(ROUND(loyalty_credit_granted * 10) AS INTEGER),
                       loyalty_points_used = CAST(ROUND(loyalty_credit_used * 10) AS INTEGER);
   `,
+  // Welcome offer (Dec 2026): cards created after this migration get 10% off
+  // their first purchase, once, with no expiry for now. The defaults are 0,
+  // so every card that already exists when this runs gets nothing. The
+  // invoice remembers the pre-tax amount it took so voiding can hand the
+  // offer back exactly once.
+  `
+  ALTER TABLE customers ADD COLUMN loyalty_welcome_available INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN loyalty_welcome_discount REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN loyalty_welcome_used INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate() {

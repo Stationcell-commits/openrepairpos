@@ -229,9 +229,12 @@ function saveCustomer(data, id = null) {
 // redeem for $10 off a later invoice, in whole $10 tranches. At redemption
 // the tranches come off the pre-tax amount (like an ordinary discount) and
 // taxes are computed on what remains, so a $10 item paid with 100 points
-// costs $0 in total.
+// costs $0 in total. Cards created since the welcome-offer migration also
+// carry a one-time 10% welcome discount for the first purchase (no expiry
+// for now); it never stacks with a points redemption on the same invoice.
 const LOYALTY_POINTS_PER_REWARD = 100;
 const LOYALTY_REWARD = 10;
+const LOYALTY_WELCOME_PERCENT = 10;
 function loyaltyOf(c) {
   const points = Math.max(0, int(c?.loyalty_points));
   return {
@@ -242,6 +245,8 @@ function loyaltyOf(c) {
     points_to_next: points % LOYALTY_POINTS_PER_REWARD === 0
       ? (points > 0 ? 0 : LOYALTY_POINTS_PER_REWARD)
       : LOYALTY_POINTS_PER_REWARD - (points % LOYALTY_POINTS_PER_REWARD),
+    welcome_discount_available: !!int(c?.loyalty_welcome_available),
+    welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
     code: c?.loyalty_code || null,
   };
 }
@@ -254,23 +259,68 @@ function loyaltyRedemption(points, available) {
   );
   return { tranches, amount: tranches * LOYALTY_REWARD, pointsUsed: tranches * LOYALTY_POINTS_PER_REWARD };
 }
+// The 10% welcome discount is taken off the pre-tax amount left after any
+// ordinary discount, and taxes are computed on what remains. On a
+// tax-inclusive sale the prices already contain the taxes, so the pre-tax
+// base is pulled back out first; gross is what calcTotals must subtract
+// from the tax-inclusive prices to leave exactly that pre-tax discount
+// (the welcome amount plus the taxes that no longer apply to it).
+function loyaltyWelcomeDiscount(lines, discount, taxRate, taxRate2 = 0, taxInclusive = false) {
+  const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
+  const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+  const ordinary = Math.min(Math.max(0, money(discount)), subtotal);
+  if (!taxInclusive) {
+    const amount = money(Math.max(0, subtotal - ordinary) * LOYALTY_WELCOME_PERCENT / 100);
+    return { amount, gross: amount };
+  }
+  const rate = ((Number(taxRate) || 0) + (Number(taxRate2) || 0)) / 100;
+  const afterOrdinary = Math.max(0, subtotal - ordinary);
+  const taxableAfter = Math.max(0, taxableBase - (subtotal ? ordinary * (taxableBase / subtotal) : 0));
+  const preTaxTaxable = rate > 0 ? taxableAfter / (1 + rate) : taxableAfter;
+  const preTaxBase = Math.max(0, afterOrdinary - taxableAfter + preTaxTaxable);
+  const amount = money(preTaxBase * LOYALTY_WELCOME_PERCENT / 100);
+  const taxableShare = preTaxBase > 0 ? preTaxTaxable / preTaxBase : 0;
+  return { amount, gross: money(amount + amount * taxableShare * rate) };
+}
+// Gross equivalent of a stored welcome discount, for recomputing totals
+// after a line is added: the pre-tax amount stays fixed, only the taxes
+// that no longer apply to it follow the current taxable mix.
+function loyaltyWelcomeGross(lines, discount, welcomeAmount, taxRate, taxRate2 = 0, taxInclusive = false) {
+  if (!(welcomeAmount > 0)) return 0;
+  if (!taxInclusive) return money(welcomeAmount);
+  const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
+  const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+  const ordinary = Math.min(Math.max(0, money(discount)), subtotal);
+  const rate = ((Number(taxRate) || 0) + (Number(taxRate2) || 0)) / 100;
+  const afterOrdinary = Math.max(0, subtotal - ordinary);
+  const taxableAfter = Math.max(0, taxableBase - (subtotal ? ordinary * (taxableBase / subtotal) : 0));
+  const preTaxTaxable = rate > 0 ? taxableAfter / (1 + rate) : taxableAfter;
+  const preTaxBase = Math.max(0, afterOrdinary - taxableAfter + preTaxTaxable);
+  const taxableShare = preTaxBase > 0 ? preTaxTaxable / preTaxBase : 0;
+  return money(welcomeAmount + welcomeAmount * taxableShare * rate);
+}
 // The public balance page is keyed by an unguessable code, created the first
-// time staff (or a sale) looks at the customer's loyalty card.
+// time staff (or a sale) looks at the customer's loyalty card. Creating the
+// code is creating the card, so a brand-new code also grants the one-time
+// 10% welcome discount; cards that already existed at the migration keep
+// the column's 0 default and never receive it.
 function ensureLoyaltyCode(customerId) {
   const c = get('SELECT loyalty_code FROM customers WHERE id = ?', customerId);
   if (!c) throw notFound('Customer');
   if (c.loyalty_code) return c.loyalty_code;
   for (let i = 0; i < 5; i++) {
     const code = crypto.randomBytes(9).toString('hex');
-    try { run('UPDATE customers SET loyalty_code = ? WHERE id = ?', code, customerId); return code; }
+    try { run('UPDATE customers SET loyalty_code = ?, loyalty_welcome_available = 1 WHERE id = ? AND (loyalty_code IS NULL OR loyalty_code = \'\')', code, customerId); return code; }
     catch (e) { if (!/UNIQUE/i.test(e.message)) throw e; }
   }
   throw new AppError('Could not create a loyalty code, try again');
 }
 function getLoyalty(customerId) {
-  const c = get('SELECT * FROM customers WHERE id = ?', customerId);
+  let c = get('SELECT * FROM customers WHERE id = ?', customerId);
   if (!c) throw notFound('Customer');
-  return { ...loyaltyOf(c), code: ensureLoyaltyCode(customerId) };
+  const code = ensureLoyaltyCode(customerId);
+  c = get('SELECT * FROM customers WHERE id = ?', customerId);
+  return { ...loyaltyOf(c), code };
 }
 // Staff loyalty list: only customers who actually have a card (loyalty_code
 // created, e.g. via the website signup or the customer page), richest
@@ -282,7 +332,7 @@ function listLoyaltyMembers({ q = '', limit = 500 } = {}) {
   const like = `%${String(q).trim()}%`;
   const digits = String(q).replace(/\D/g, '');
   const rows = all(
-    `SELECT id, first_name, last_name, phone, email, loyalty_points
+    `SELECT id, first_name, last_name, phone, email, loyalty_points, loyalty_welcome_available
      FROM customers
      WHERE loyalty_code IS NOT NULL AND loyalty_code <> ''
        AND (? = '' OR (first_name || ' ' || last_name) LIKE ? OR email LIKE ?
@@ -296,16 +346,19 @@ function listLoyaltyMembers({ q = '', limit = 500 } = {}) {
       id: c.id, first_name: c.first_name, last_name: c.last_name,
       phone: c.phone, email: c.email,
       points: loyalty.points, redeemable: loyalty.redeemable,
+      welcome_discount_available: loyalty.welcome_discount_available,
+      welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
     };
   });
   const t = get(
     `SELECT COUNT(*) AS cards, COALESCE(SUM(MAX(loyalty_points, 0)), 0) AS points,
-            COALESCE(SUM((MAX(loyalty_points, 0) / ${LOYALTY_POINTS_PER_REWARD}) * ${LOYALTY_REWARD}), 0) AS redeemable
+            COALESCE(SUM((MAX(loyalty_points, 0) / ${LOYALTY_POINTS_PER_REWARD}) * ${LOYALTY_REWARD}), 0) AS redeemable,
+            COALESCE(SUM(CASE WHEN loyalty_welcome_available THEN 1 ELSE 0 END), 0) AS welcome_available
      FROM customers WHERE loyalty_code IS NOT NULL AND loyalty_code <> ''`,
   );
   return {
     members,
-    totals: { cards: int(t.cards), points: int(t.points), redeemable: money(t.redeemable) },
+    totals: { cards: int(t.cards), points: int(t.points), redeemable: money(t.redeemable), welcome_available: int(t.welcome_available) },
   };
 }
 // Till scan: the loyalty card barcode encodes the loyalty code; a barcode
@@ -318,7 +371,8 @@ function findCustomerByLoyaltyCode(code) {
   if (!c) throw notFound('Loyalty card');
   return {
     id: c.id, first_name: c.first_name, last_name: c.last_name, phone: c.phone, email: c.email,
-    loyalty_points: loyaltyOf(c).points, loyalty: loyaltyOf(c),
+    loyalty_points: loyaltyOf(c).points, loyalty_code: c.loyalty_code,
+    loyalty_welcome_available: loyaltyOf(c).welcome_discount_available ? 1 : 0, loyalty: loyaltyOf(c),
   };
 }
 // Public balance by code: first name and loyalty numbers only, never phone,
@@ -378,6 +432,7 @@ async function registerPublicLoyalty(body = {}, origin = '') {
     existing, first_name: c.first_name, code,
     loyalty_url: base ? `${base}/loyalty/${code}` : `/loyalty/${code}`,
     points: loyalty.points, points_per_reward: loyalty.points_per_reward, reward: loyalty.reward, redeemable: loyalty.redeemable, points_to_next: loyalty.points_to_next,
+    welcome_discount_available: loyalty.welcome_discount_available, welcome_discount_percent: LOYALTY_WELCOME_PERCENT,
     google_wallet_url: googleWalletUrl,
   };
 }
@@ -398,16 +453,20 @@ function queueWalletSync(customerId) {
 // sale the taxes inside the prices are pulled back out of the taxable part,
 // mirroring calcTotals, so taxes never earn points either way.
 function loyaltyEarnBase(inv) {
-  // inv.discount holds ordinary discounts only; the loyalty discount lives
-  // in loyalty_credit_used, so subtract both to get the paid pre-tax part.
-  const totalDiscount = money(inv.discount + (inv.loyalty_credit_used || 0));
+  // inv.discount holds ordinary discounts only; the points discount lives
+  // in loyalty_credit_used and the welcome discount in
+  // loyalty_welcome_discount, so subtract all of them to get the paid
+  // pre-tax part (neither discount earns points).
+  const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
+  const s0 = getSettings();
+  const welcomeGross = loyaltyWelcomeGross(lines, inv.discount, inv.loyalty_welcome_discount || 0,
+    Number(s0.tax_rate) || 0, Number(s0.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+  const totalDiscount = money(inv.discount + (inv.loyalty_credit_used || 0) + welcomeGross);
   const afterDiscount = Math.max(0, money(inv.subtotal - totalDiscount));
   if (!inv.tax_inclusive || !(inv.subtotal > 0)) return afterDiscount;
-  const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
   const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const taxableAfter = Math.max(0, taxableBase - totalDiscount * (taxableBase / inv.subtotal));
-  const s = getSettings();
-  const rate = (Number(s.tax_rate) || 0) + (Number(s.tax_rate_2) || 0);
+  const rate = (Number(s0.tax_rate) || 0) + (Number(s0.tax_rate_2) || 0);
   return money(afterDiscount - taxableAfter + taxableAfter / (1 + rate / 100));
 }
 // Earn points when an invoice becomes fully paid: 1 point per whole dollar
@@ -589,7 +648,7 @@ function listTickets({ q = '', status = '', open = false, assigned_to = null, cu
 function getTicket(idOrNumber) {
   const t = parseTicket(get(
     `SELECT t.*, trim(c.first_name || ' ' || c.last_name) AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
-            c.loyalty_points, u.name AS assigned_name
+            c.loyalty_points, c.loyalty_code, c.loyalty_welcome_available, u.name AS assigned_name
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE t.id = ? OR t.number = ?`, Number(idOrNumber) || -1, String(idOrNumber)));
   if (!t) throw notFound('Ticket');
@@ -823,7 +882,7 @@ function calcTotals(lines, discount, taxRate, taxRate2 = 0, taxInclusive = false
   const tax = money(tax1 + tax2);
   return { subtotal, discount: d, tax, tax1, tax2, total: money(subtotal - d + tax), tax_inclusive: false };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, tax_inclusive = false, notes = '', payments = [], use_loyalty_credit = false }, actor) {
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, tax_inclusive = false, notes = '', payments = [], use_loyalty_credit = false, use_welcome_discount = false }, actor) {
   const s = getSettings();
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines must be a list');
@@ -857,7 +916,17 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     // on what remains. The amount is decided by the server from the points,
     // never by the client, and the points are deducted in this same
     // transaction so they cannot be spent on two invoices.
+    if (use_loyalty_credit && use_welcome_discount) throw new AppError('Le rabais de bienvenue de 10 % et le rabais en points ne sont pas cumulables sur la même facture');
     let loyaltyUsed = 0; let loyaltyPointsUsed = 0;
+    let welcomeUsed = 0; let welcomeGross = 0;
+    if (use_welcome_discount) {
+      if (!customer_id) throw new AppError('Attach a customer to use the welcome discount');
+      const c = get('SELECT loyalty_welcome_available FROM customers WHERE id = ?', customer_id);
+      if (!int(c?.loyalty_welcome_available)) throw new AppError('Le rabais de bienvenue de 10 % n\'est pas disponible pour ce client');
+      ({ amount: welcomeUsed, gross: welcomeGross } = loyaltyWelcomeDiscount(norm, discount,
+        Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0));
+      if (!(welcomeUsed > 0)) throw new AppError('Le rabais de bienvenue de 10 % ne s\'applique pas à une vente de 0 $');
+    }
     if (use_loyalty_credit) {
       if (!customer_id) throw new AppError('Attach a customer to use loyalty points');
       const bal = int(get('SELECT loyalty_points FROM customers WHERE id = ?', customer_id)?.loyalty_points);
@@ -868,13 +937,20 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         ? 'Il faut au moins 100 points de fidélité pour un rabais de 10 $'
         : 'Le rabais de fidélité ne s\'applique pas à une vente de moins de 10 $');
     }
-    const totals = calcTotals(norm, money(money(discount) + loyaltyUsed), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
+    const totals = calcTotals(norm, money(money(discount) + loyaltyUsed + welcomeGross), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, tax_inclusive ? 1 : 0);
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by, loyalty_credit_used, loyalty_points_used) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, money(totals.discount - loyaltyUsed), totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null, loyaltyUsed, loyaltyPointsUsed);
+    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, tax1, tax2, tax_inclusive, total, notes, created_by, loyalty_credit_used, loyalty_points_used, loyalty_welcome_discount, loyalty_welcome_used) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      number, customer_id, ticket_id, totals.subtotal, money(totals.discount - loyaltyUsed - welcomeGross), totals.tax, totals.tax1, totals.tax2, tax_inclusive ? 1 : 0, totals.total, notes, actor?.id || null, loyaltyUsed, loyaltyPointsUsed, welcomeUsed, welcomeUsed > 0 ? 1 : 0);
     if (loyaltyUsed > 0) {
       run('UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?', loyaltyPointsUsed, customer_id);
       audit(actor?.name, 'loyalty.points_used', { customer_id, invoice: number, amount: loyaltyUsed, points: loyaltyPointsUsed });
+      queueWalletSync(customer_id);
+    }
+    if (welcomeUsed > 0) {
+      // Consume the one-time offer in this same transaction so it can
+      // never land on two invoices; voiding this invoice hands it back.
+      run('UPDATE customers SET loyalty_welcome_available = 0 WHERE id = ?', customer_id);
+      audit(actor?.name, 'loyalty.welcome_used', { customer_id, invoice: number, amount: welcomeUsed });
       queueWalletSync(customer_id);
     }
     const id = Number(r.lastInsertRowid);
@@ -937,7 +1013,9 @@ function addInvoiceLine({ invoice_id, item_id = null, description = '', qty = 1,
     if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: -line.qty, reason: 'Sale', ref: inv.number }, actor);
     const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
     const s = getSettings();
-    const totals = calcTotals(lines, money(inv.discount + (inv.loyalty_credit_used || 0)), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    const welcomeGross = loyaltyWelcomeGross(lines, inv.discount, inv.loyalty_welcome_discount || 0,
+      Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    const totals = calcTotals(lines, money(inv.discount + (inv.loyalty_credit_used || 0) + welcomeGross), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
     run('UPDATE invoices SET subtotal = ?, tax = ?, tax1 = ?, tax2 = ?, total = ? WHERE id = ?', totals.subtotal, totals.tax, totals.tax1, totals.tax2, totals.total, inv.id);
     syncPaid(inv.id);
     audit(actor?.name, 'invoice.add_line', { invoice: inv.number, line: line.description });
@@ -953,7 +1031,7 @@ function getInvoice(idOrNumber) {
   if (!inv) throw notFound('Invoice');
   inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
   inv.payments = all('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id', inv.id);
-  inv.loyalty = inv.customer_id ? loyaltyOf(get('SELECT loyalty_points, loyalty_code FROM customers WHERE id = ?', inv.customer_id)) : null;
+  inv.loyalty = inv.customer_id ? loyaltyOf(get('SELECT loyalty_points, loyalty_code, loyalty_welcome_available FROM customers WHERE id = ?', inv.customer_id)) : null;
   inv.balance = Math.max(0, money(inv.total - inv.paid));
   inv.overpaid = Math.max(0, money(inv.paid - inv.total));
   return inv;
@@ -1006,6 +1084,7 @@ function applyLoyaltyCredit({ invoice_id }, actor) {
     if (!inv.customer_id) throw new AppError('Attach a customer to use loyalty points');
     if (inv.paid > 0) throw new AppError('Loyalty points can only be applied before any payment');
     if (inv.loyalty_credit_used > 0) throw new AppError('Loyalty discount already applied to this invoice');
+    if (int(inv.loyalty_welcome_used)) throw new AppError('Le rabais de bienvenue de 10 % et le rabais en points ne sont pas cumulables sur la même facture');
     const bal = int(get('SELECT loyalty_points FROM customers WHERE id = ?', inv.customer_id)?.loyalty_points);
     const { amount: used, pointsUsed } = loyaltyRedemption(bal, Math.max(0, money(inv.subtotal - inv.discount)));
     if (!(used > 0)) throw new AppError(bal < LOYALTY_POINTS_PER_REWARD
@@ -1020,6 +1099,36 @@ function applyLoyaltyCredit({ invoice_id }, actor) {
     syncPaid(inv.id);
     loyaltyEarnPaid(inv.id, actor); // fully covered by points: the rest earns nothing, taxes excluded
     audit(actor?.name, 'loyalty.points_used', { customer_id: inv.customer_id, invoice: inv.number, amount: used, points: pointsUsed });
+    queueWalletSync(inv.customer_id);
+    return getInvoice(inv.id);
+  });
+}
+// Apply the one-time 10% welcome discount to an invoice that has no
+// payment yet (e.g. a repair invoice just created from a ticket). Same
+// rules as at the POS: off the pre-tax amount, never stacked with points,
+// consumed in this transaction, handed back if the invoice is voided.
+function applyWelcomeDiscount({ invoice_id }, actor) {
+  return tx(() => {
+    const inv = getInvoice(invoice_id);
+    if (inv.status === 'void') throw new AppError('Invoice is void');
+    if (!inv.customer_id) throw new AppError('Attach a customer to use the welcome discount');
+    if (inv.paid > 0) throw new AppError('The welcome discount can only be applied before any payment');
+    if (int(inv.loyalty_welcome_used)) throw new AppError('Le rabais de bienvenue de 10 % a déjà été appliqué à cette facture');
+    if (inv.loyalty_credit_used > 0) throw new AppError('Le rabais de bienvenue de 10 % et le rabais en points ne sont pas cumulables sur la même facture');
+    const c = get('SELECT loyalty_welcome_available FROM customers WHERE id = ?', inv.customer_id);
+    if (!int(c?.loyalty_welcome_available)) throw new AppError('Le rabais de bienvenue de 10 % n\'est pas disponible pour ce client');
+    const s = getSettings();
+    const lines = all('SELECT qty, unit_price, taxable FROM invoice_lines WHERE invoice_id = ?', inv.id);
+    const { amount: used, gross } = loyaltyWelcomeDiscount(lines, inv.discount,
+      Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    if (!(used > 0)) throw new AppError('Le rabais de bienvenue de 10 % ne s\'applique pas à une vente de 0 $');
+    const totals = calcTotals(lines, money(inv.discount + gross), Number(s.tax_rate) || 0, Number(s.tax_rate_2) || 0, inv.tax_inclusive ? 1 : 0);
+    run('UPDATE invoices SET discount = ?, tax = ?, tax1 = ?, tax2 = ?, total = ?, loyalty_welcome_discount = ?, loyalty_welcome_used = 1 WHERE id = ?',
+      money(totals.discount - gross), totals.tax, totals.tax1, totals.tax2, totals.total, used, inv.id);
+    run('UPDATE customers SET loyalty_welcome_available = 0 WHERE id = ?', inv.customer_id);
+    syncPaid(inv.id);
+    loyaltyEarnPaid(inv.id, actor);
+    audit(actor?.name, 'loyalty.welcome_used', { customer_id: inv.customer_id, invoice: inv.number, amount: used });
     queueWalletSync(inv.customer_id);
     return getInvoice(inv.id);
   });
@@ -1055,6 +1164,12 @@ function voidInvoice(id, actor) {
       run('UPDATE customers SET loyalty_points = loyalty_points + ? - ? WHERE id = ?',
         int(inv.loyalty_points_used), int(inv.loyalty_points_earned), inv.customer_id);
       audit(actor?.name, 'loyalty.void_reversal', { customer_id: inv.customer_id, invoice: inv.number });
+      queueWalletSync(inv.customer_id);
+    }
+    // The welcome offer spent here goes back to the customer, once.
+    if (inv.customer_id && int(inv.loyalty_welcome_used)) {
+      run('UPDATE customers SET loyalty_welcome_available = 1 WHERE id = ?', inv.customer_id);
+      audit(actor?.name, 'loyalty.welcome_restored', { customer_id: inv.customer_id, invoice: inv.number, amount: inv.loyalty_welcome_discount });
       queueWalletSync(inv.customer_id);
     }
     run("UPDATE invoices SET status = 'void' WHERE id = ?", inv.id);
@@ -1369,12 +1484,12 @@ function dashboard() {
 module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
-  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, listLoyaltyMembers, findCustomerByLoyaltyCode, publicLoyalty, registerPublicLoyalty, LOYALTY_POINTS_PER_REWARD, LOYALTY_REWARD,
+  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, listLoyaltyMembers, findCustomerByLoyaltyCode, publicLoyalty, registerPublicLoyalty, LOYALTY_POINTS_PER_REWARD, LOYALTY_REWARD, LOYALTY_WELCOME_PERCENT,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine, applyLoyaltyCredit,
+  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice, addInvoiceLine, applyLoyaltyCredit, applyWelcomeDiscount,
   listPOs, getPO, createPO, setPOStatus, receivePO, addTicketPartRequest, partsOrderList,
   listAppointments, bookAppointment, bookPublicAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,

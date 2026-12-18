@@ -144,6 +144,7 @@ add('GET', '/invoices/:id', 'tech', (c) => S.getInvoice(c.params.id));
 add('POST', '/invoices/:id/payments', 'tech', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/lines', 'tech', (c) => S.addInvoiceLine({ ...c.body, invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/loyalty-credit', 'tech', (c) => S.applyLoyaltyCredit({ invoice_id: c.id }, c.user));
+add('POST', '/invoices/:id/loyalty-welcome', 'tech', (c) => S.applyWelcomeDiscount({ invoice_id: c.id }, c.user));
 add('POST', '/invoices/:id/void', 'manager', (c) => S.voidInvoice(c.id, c.user));
 
 add('GET', '/purchase-orders', 'manager', () => S.listPOs());

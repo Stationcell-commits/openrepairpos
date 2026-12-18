@@ -58,7 +58,7 @@ function loyaltyClass(settings, cfg, origin) {
     localizedProgramName: { defaultValue: { language: 'fr-CA', value: 'Fidélité' } },
     textModulesData: [{
       header: 'Comment ça marche',
-      body: '1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Rabais appliqué avant taxes.',
+      body: 'Nouvelle inscription : 10 % de rabais sur ton premier achat. Ensuite, 1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Rabais appliqué avant taxes.',
     }],
   };
   if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: issuer } } };
@@ -81,6 +81,12 @@ function loyaltyObject(customer, loyalty, cfg, origin) {
     loyaltyPoints: { label: 'Points', balance: { string: `${loyalty.points} pts` } },
     secondaryLoyaltyPoints: { label: 'Rabais disponible', balance: { string: `${Number(loyalty.redeemable || 0).toFixed(2)} $` } },
   };
+  if (loyalty.welcome_discount_available) {
+    obj.textModulesData = [{
+      header: 'Rabais de bienvenue',
+      body: '10 % de rabais sur ton premier achat, une seule fois. Présente cette carte à la caisse; non cumulable avec un rabais en points.',
+    }];
+  }
   if (page) {
     obj.barcode = { type: 'CODE_128', value: customer.loyalty_code, alternateText: 'Présentez ce code-barres à la caisse' };
     obj.linksModuleData = { uris: [{ uri: page, description: 'Voir ma carte de fidélité', id: 'loyalty_page' }] };
