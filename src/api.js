@@ -53,21 +53,30 @@ function bookOrigin(request) {
 // throttle in auth.js. Failed attempts don't count: a typo must not lock a
 // real customer out.
 const bookHits = new Map();
-function checkBookRate(ip) {
+const loyaltyHits = new Map();
+function checkRate(hits, ip, message) {
   const now = Date.now();
-  const list = (bookHits.get(ip) || []).filter((t) => now - t < 60 * 60e3);
-  if (list.length) bookHits.set(ip, list); else bookHits.delete(ip);
-  if (list.length >= 5) throw new S.AppError('Too many booking requests. Try again later.', 429);
+  const list = (hits.get(ip) || []).filter((t) => now - t < 60 * 60e3);
+  if (list.length) hits.set(ip, list); else hits.delete(ip);
+  if (list.length >= 5) throw new S.AppError(message, 429);
   return () => {
-    if (bookHits.size > 5000) bookHits.delete(bookHits.keys().next().value);
-    list.push(now); bookHits.set(ip, list);
+    if (hits.size > 5000) hits.delete(hits.keys().next().value);
+    list.push(now); hits.set(ip, list);
   };
 }
+const checkBookRate = (ip) => checkRate(bookHits, ip, 'Too many booking requests. Try again later.');
 add('POST', '/book', 'public', (c) => {
   const record = checkBookRate(c.ip);
   const appt = S.bookPublicAppointment(c.body);
   record();
   return appt;
+});
+// Public loyalty signup from the shop website (same origins/rate cap as /book).
+add('POST', '/loyalty/register', 'public', async (c) => {
+  const record = checkRate(loyaltyHits, c.ip, 'Trop de demandes. Réessayez plus tard.');
+  const card = await S.registerPublicLoyalty(c.body, c.origin);
+  record();
+  return card;
 });
 
 // ---- signed in
@@ -164,9 +173,9 @@ async function handleApi(request, path, ip = '') {
   const url = new URL(request.url);
   // CORS for the public website booking only: the browser needs these headers
   // on the preflight and on the answer (including errors) to read the result.
-  const cors = path === '/book' ? bookOrigin(request) : '';
+  const cors = ['/book', '/loyalty/register'].includes(path) ? bookOrigin(request) : '';
   const corsHeaders = cors ? { 'Access-Control-Allow-Origin': cors, Vary: 'Origin' } : {};
-  if (request.method === 'OPTIONS' && path === '/book') {
+  if (request.method === 'OPTIONS' && ['/book', '/loyalty/register'].includes(path)) {
     if (!cors) return json({ error: 'Origin not allowed' }, 403);
     return new Response(null, { status: 204, headers: { ...corsHeaders, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
   }
@@ -203,7 +212,7 @@ async function handleApi(request, path, ip = '') {
       if (rank[c.user.role] < rank[route.access]) return json({ error: `Requires ${route.access} role` }, 403);
       // Cookie-authenticated writes must come from our own pages (CSRF protection).
       if (!bearer && request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Cross-site request blocked' }, 403);
-    } else if (request.method !== 'GET' && !sameOrigin(request, url) && !(path === '/book' && cors)) return json({ error: 'Cross-site request blocked' }, 403);
+    } else if (request.method !== 'GET' && !sameOrigin(request, url) && !(['/book', '/loyalty/register'].includes(path) && cors)) return json({ error: 'Cross-site request blocked' }, 403);
     return json(await route.fn(c), 200, { ...headers, ...corsHeaders });
   } catch (e) {
     const f = S.friendlyError(e);

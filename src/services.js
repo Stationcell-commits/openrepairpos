@@ -287,6 +287,49 @@ async function publicLoyalty(code, origin = '') {
     store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours },
   };
 }
+
+// Public loyalty signup from the shop website: name + phone or email.
+// An existing customer (matched by phone digits or email, name must match)
+// gets their existing card back; otherwise a customer is created. Only the
+// card link/numbers are returned, never the stored phone/email/history.
+const normName = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+const phoneDigits = (v) => { const d = String(v || '').replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : d; };
+async function registerPublicLoyalty(body = {}, origin = '') {
+  const name = String(body.name || '').trim().slice(0, 100);
+  const phone = String(body.phone || '').trim().slice(0, 30);
+  const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
+  if (!name) throw new AppError('Le nom est requis');
+  if (!phone && !email) throw new AppError('Entrez votre numéro de téléphone ou votre courriel');
+  const digits = phoneDigits(phone);
+  if (phone && (digits.length < 10 || digits.length > 15)) throw new AppError('Numéro de téléphone invalide');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new AppError('Courriel invalide');
+  let c = null;
+  if (digits) c = all('SELECT * FROM customers WHERE phone <> \'\'').find((x) => phoneDigits(x.phone) === digits) || null;
+  if (!c && email) c = get('SELECT * FROM customers WHERE lower(email) = ?', email) || null;
+  let existing = !!c;
+  if (c) {
+    const given = normName(name).split(' ')[0];
+    const stored = normName(`${c.first_name} ${c.last_name}`).split(' ');
+    if (!given || !stored.includes(given)) throw new AppError('Ces informations ne correspondent pas à une carte existante. Vérifiez le nom et le numéro, ou passez en boutique.');
+  } else {
+    const parts = name.split(/\s+/);
+    c = saveCustomer({ first_name: parts[0], last_name: parts.slice(1).join(' '), phone, email });
+    c = get('SELECT * FROM customers WHERE id = ?', c.id);
+  }
+  const code = ensureLoyaltyCode(c.id);
+  c = get('SELECT * FROM customers WHERE id = ?', c.id);
+  const loyalty = loyaltyOf(c);
+  const settings = getSettings();
+  const base = (settings.public_url || origin || '').replace(/\/$/, '');
+  let googleWalletUrl = null;
+  try { googleWalletUrl = await googleWallet.saveUrl(c, loyalty, settings, base); } catch { googleWalletUrl = null; }
+  return {
+    existing, first_name: c.first_name, code,
+    loyalty_url: base ? `${base}/loyalty/${code}` : `/loyalty/${code}`,
+    purchases: loyalty.purchases, goal: loyalty.goal, credit: loyalty.credit, reward: loyalty.reward,
+    google_wallet_url: googleWalletUrl,
+  };
+}
 // Push the new counter/credit to a Google Wallet pass the customer already
 // saved. Background and best-effort: a Google outage never blocks a sale,
 // and nothing is sent unless the shop configured Google Wallet credentials.
@@ -1263,7 +1306,7 @@ function dashboard() {
 module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit, normalizeSection, sectionMatches,
-  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, findCustomerByLoyaltyCode, publicLoyalty, LOYALTY_GOAL, LOYALTY_CREDIT,
+  searchCustomers, getCustomer, saveCustomer, addStoreCredit, getLoyalty, findCustomerByLoyaltyCode, publicLoyalty, registerPublicLoyalty, LOYALTY_GOAL, LOYALTY_CREDIT,
   searchItems, getItem, saveItem, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
