@@ -293,11 +293,13 @@ function bindKanban(reload) {
 }
 
 // Loyalty card line: points balance (1 $ avant taxes = 1 point,
-// 100 points = 10 $) plus the redeemable discount when a tranche is ready.
+// 100 points = 10 $), the redeemable discount when a tranche is ready, and
+// the one-time 10% welcome discount while a new card still has it.
 function loyaltyLine(c) {
   const points = Math.max(0, Number(c?.loyalty_points ?? c?.loyalty?.points) || 0);
   const redeemable = Math.floor(points / 100) * 10;
-  return `Fidélité : ${points} points${redeemable > 0 ? ` · <b>Rabais de ${money(redeemable)} disponible</b>` : ''}`;
+  const welcome = !!(c?.loyalty_welcome_available ?? c?.loyalty?.welcome_discount_available);
+  return `Fidélité : ${points} points${redeemable > 0 ? ` · <b>Rabais de ${money(redeemable)} disponible</b>` : ''}${welcome ? ' · <b>Rabais de bienvenue de 10 % (max 20 $) disponible</b>' : ''}`;
 }
 function customerPicker(container, onPick) {
   container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Search customer by name or phone…" autocomplete="off"><button type="button" class="btn" id="cnew">+ New customer</button></div><div id="cres"></div>`;
@@ -528,6 +530,7 @@ function invoiceReceiptHTML(inv, S) {
     ${row('Sous-total', money(inv.subtotal))}
     ${inv.discount ? row('Rabais', '−' + money(inv.discount)) : ''}
     ${inv.loyalty_credit_used ? row(`Rabais fidélité (${inv.loyalty_points_used} points)`, '−' + money(inv.loyalty_credit_used)) : ''}
+    ${inv.loyalty_welcome_used ? row('Rabais de bienvenue 10 %', '−' + money(inv.loyalty_welcome_discount)) : ''}
     ${taxRows}
     <div class="r-row" style="font-size:20px"><b>Total</b><b>${money(inv.total)}</b></div>
     ${row('Payé', money(inv.paid))}
@@ -836,14 +839,15 @@ async function pageLoyalty(el) {
   el.innerHTML = pageTop('Fidélité') + `
   <div class="grid g3" id="loy-totals"></div>
   <div class="card"><input id="q" placeholder="Rechercher un nom, un téléphone, un courriel…" autofocus><div id="res" style="margin-top:10px"></div>
-  <div class="small muted" style="margin-top:8px">1 $ dépensé avant taxes = 1 point · 100 points = 10 $ de rabais. Seuls les clients qui ont créé leur carte apparaissent ici.</div></div>`;
+  <div class="small muted" style="margin-top:8px">Nouvelle inscription : 10 % de rabais sur le premier achat, jusqu'à 20 $ · 1 $ dépensé avant taxes = 1 point · 100 points = 10 $ de rabais. Seuls les clients qui ont créé leur carte apparaissent ici.</div></div>`;
   const load = async () => {
     const { members, totals } = await GET('/loyalty-members?q=' + encodeURIComponent($('#q').value));
     $('#loy-totals').innerHTML = `
     <div class="card stat"><div class="n">${totals.cards}</div><div class="l">Cartes de fidélité</div></div>
     <div class="card stat"><div class="n">${totals.points}</div><div class="l">Points en circulation</div></div>
-    <div class="card stat"><div class="n">${money(totals.redeemable)}</div><div class="l">Rabais total disponible</div></div>`;
-    $('#res').innerHTML = members.length ? `<div class="table-wrap"><table><tr><th>Client</th><th>Téléphone</th><th>Courriel</th><th class="right">Points</th><th class="right">Rabais disponible</th></tr>${members.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="right"><b>${c.points}</b></td><td class="right">${c.redeemable > 0 ? `<b>${money(c.redeemable)}</b>` : money(0)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Aucune carte de fidélité pour cette recherche.</div>';
+    <div class="card stat"><div class="n">${money(totals.redeemable)}</div><div class="l">Rabais total disponible</div></div>
+    <div class="card stat"><div class="n">${totals.welcome_available || 0}</div><div class="l">Rabais de bienvenue 10 % encore disponibles</div></div>`;
+    $('#res').innerHTML = members.length ? `<div class="table-wrap"><table><tr><th>Client</th><th>Téléphone</th><th>Courriel</th><th class="right">Points</th><th class="right">Rabais disponible</th><th>Bienvenue 10 %</th></tr>${members.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="right"><b>${c.points}</b></td><td class="right">${c.redeemable > 0 ? `<b>${money(c.redeemable)}</b>` : money(0)}</td><td>${c.welcome_discount_available ? '<b>Disponible</b>' : '—'}</td></tr>`).join('')}</table></div>` : '<div class="empty">Aucune carte de fidélité pour cette recherche.</div>';
     bindRows(el);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
@@ -860,7 +864,7 @@ async function pageCustomer(el, id) {
   </div><div class="card"><h2>Contact</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>
     <div class="hr"></div><h3>Store credit</h3><div class="stat"><div class="n">${money(c.store_credit)}</div></div>
     <div class="hr"></div><h3>Carte de fidélité</h3><div>${loyaltyLine(c)}</div>
-    <div class="small muted" style="margin-top:4px">1 $ dépensé avant taxes = 1 point (réparations comprises) · 100 points = 10 $ de rabais.</div>
+    <div class="small muted" style="margin-top:4px">Nouvelle inscription : 10 % de rabais sur le premier achat, jusqu'à 20 $ · 1 $ dépensé avant taxes = 1 point (réparations comprises) · 100 points = 10 $ de rabais.</div>
     <div style="width:120px;margin-top:8px">${qrSVG(loyaltyUrl)}</div>
     <div style="background:#fff;padding:8px;border:1px solid var(--line);border-radius:8px;margin-top:8px">${window.code128SVG ? window.code128SVG(loyalty.code) : ''}<div style="text-align:center;font-family:monospace;letter-spacing:2px" class="small">${esc(loyalty.code)}</div></div>
     <div class="small muted" style="margin-top:4px">Code-barres à scanner à la caisse (le client l'a aussi sur sa page de fidélité).</div>
@@ -1018,7 +1022,7 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false; let useLoyalty = false;
+  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false; let useLoyalty = false; let useWelcome = false;
   // Load the whole catalog (up to 5000): the server defaults to 200 rows, and with a
   // large repair catalog the search box would otherwise never find items past the
   // first 200 alphabetically. Tiles still show only the first 60 matches.
@@ -1045,8 +1049,27 @@ async function pagePOS(el) {
     const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
     const manualDisc = Math.min(discount, sub);
     // Loyalty tranches come off before taxes, like an ordinary discount.
+    // The 10% welcome discount does too, and the two never stack: picking
+    // one in showCust turns the other off.
     const loyaltyAmt = useLoyalty && customer ? Math.min(Math.floor((Number(customer.loyalty_points) || 0) / 100), Math.floor(Math.max(0, sub - manualDisc) / 10)) * 10 : 0;
-    const disc = manualDisc; const taxable = Math.max(0, taxBase - (sub ? (disc + loyaltyAmt) * taxBase / sub : 0));
+    let welcomeAmt = 0; let welcomeGross = 0;
+    if (useWelcome && customer) {
+      if (!taxInclusive) {
+        welcomeAmt = Math.min(20, Math.round(Math.max(0, sub - manualDisc) * 10) / 100);
+        welcomeGross = welcomeAmt;
+      } else {
+        // Prices include taxes: 10% of the pre-tax base, grossed back up
+        // by the taxes that no longer apply to it (mirrors the server).
+        const rate = (S.tax_rate + (S.tax_rate_2 || 0)) / 100;
+        const taxableAfter = Math.max(0, taxBase - (sub ? manualDisc * taxBase / sub : 0));
+        const preTaxTaxable = rate > 0 ? taxableAfter / (1 + rate) : taxableAfter;
+        const preTaxBase = Math.max(0, sub - manualDisc - taxableAfter + preTaxTaxable);
+        welcomeAmt = Math.min(20, Math.round(preTaxBase * 10) / 100);
+        const share = preTaxBase > 0 ? preTaxTaxable / preTaxBase : 0;
+        welcomeGross = Math.round((welcomeAmt + welcomeAmt * share * rate) * 100) / 100;
+      }
+    }
+    const disc = manualDisc; const taxable = Math.max(0, taxBase - (sub ? (disc + loyaltyAmt + welcomeGross) * taxBase / sub : 0));
     if (taxInclusive) {
       // Prices already include the taxes: pull them out of the taxable part.
       // The second tax absorbs the rounding so base + tax1 + tax2 = price.
@@ -1054,12 +1077,12 @@ async function pagePOS(el) {
       const tax1 = Math.round(base * (S.tax_rate / 100) * 100) / 100;
       const tax2 = (S.tax_rate_2 || 0) > 0 ? Math.round((taxable - base - tax1) * 100) / 100 : 0;
       const tax = Math.round((tax1 + tax2) * 100) / 100;
-      return { sub, disc, loyaltyAmt, tax, tax1, tax2, total: Math.round((sub - disc - loyaltyAmt) * 100) / 100 };
+      return { sub, disc, loyaltyAmt, welcomeAmt, tax, tax1, tax2, total: Math.round((sub - disc - loyaltyAmt - welcomeGross) * 100) / 100 };
     }
     const tax1 = Math.round(taxable * (S.tax_rate / 100) * 100) / 100;
     const tax2 = Math.round(taxable * ((S.tax_rate_2 || 0) / 100) * 100) / 100;
     const tax = Math.round((tax1 + tax2) * 100) / 100;
-    return { sub, disc, loyaltyAmt, tax, tax1, tax2, total: Math.round((sub - disc - loyaltyAmt + tax) * 100) / 100 };
+    return { sub, disc, loyaltyAmt, welcomeAmt, tax, tax1, tax2, total: Math.round((sub - disc - loyaltyAmt - welcomeAmt + tax) * 100) / 100 };
   };
   const taxRows = (t) => {
     if (taxInclusive) {
@@ -1075,7 +1098,7 @@ async function pagePOS(el) {
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${t.loyaltyAmt ? `<tr><td>Rabais fidélité</td><td class="right">−${money(t.loyaltyAmt)}</td></tr>` : ''}${taxRows(t)}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${t.loyaltyAmt ? `<tr><td>Rabais fidélité</td><td class="right">−${money(t.loyaltyAmt)}</td></tr>` : ''}${t.welcomeAmt ? `<tr><td>Rabais de bienvenue 10 %</td><td class="right">−${money(t.welcomeAmt)}</td></tr>` : ''}${taxRows(t)}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
@@ -1093,7 +1116,7 @@ async function pagePOS(el) {
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
     if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
     if ($('#taxincl')) $('#taxincl').onchange = (e) => { taxInclusive = e.target.checked; drawTotals(); };
-    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; useLoyalty = false; showCust(customer); draw(); };
+    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; useLoyalty = false; useWelcome = false; showCust(customer); draw(); };
     $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
       const lines = cart.filter((l) => l.qty > 0);
       if (!lines.length) throw new Error('Cart is empty');
@@ -1101,17 +1124,27 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, use_loyalty_credit: useLoyalty, payments: method ? [{ method, reference }] : [] });
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, use_loyalty_credit: useLoyalty, use_welcome_discount: useWelcome, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved' + (inv.loyalty_points_earned > 0 ? ` — ${inv.loyalty_points_earned} points de fidélité gagnés !` : '')); location.hash = '#/invoices/' + inv.id;
     })));
   };
-  const showCust = (c) => { customer = c; if (!c) useLoyalty = false;
+  const showCust = (c) => { customer = c; if (!c) { useLoyalty = false; useWelcome = false; }
     const redeemable = Math.floor((Number(c?.loyalty_points) || 0) / 100) * 10;
+    const welcome = !!(c?.loyalty_welcome_available ?? c?.loyalty?.welcome_discount_available);
+    const hasCard = !!(c?.loyalty_code ?? c?.loyalty?.code);
     $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>
-      <div class="small" style="margin-top:4px">${loyaltyLine(c)}${redeemable > 0 ? ` <button class="btn sm${useLoyalty ? ' primary' : ''}" id="loybtn">${useLoyalty ? 'Rabais fidélité appliqué ✓' : `Appliquer le rabais fidélité (−${money(redeemable)} max)`}</button>` : ''}</div>`
+      <div class="small" style="margin-top:4px">${hasCard ? loyaltyLine(c) : 'Pas encore de carte de fidélité.'}${welcome ? ` <button class="btn sm${useWelcome ? ' primary' : ''}" id="welbtn">${useWelcome ? 'Rabais de bienvenue 10 % appliqué ✓' : 'Appliquer 10 % bienvenue (max 20 $)'}</button>` : ''}${redeemable > 0 ? ` <button class="btn sm${useLoyalty ? ' primary' : ''}" id="loybtn">${useLoyalty ? 'Rabais fidélité appliqué ✓' : `Appliquer le rabais fidélité (−${money(redeemable)} max)`}</button>` : ''}${!hasCard ? ' <button class="btn sm" id="mkcard">Créer la carte fidélité (+10 % bienvenue, max 20 $)</button>' : ''}${welcome && redeemable > 0 ? '<div class="muted">Le rabais de bienvenue et le rabais en points ne sont pas cumulables : choisis le plus avantageux.</div>' : ''}</div>`
       : '<button class="btn sm" id="addc">+ Attach customer</button>';
     if ($('#rmc')) $('#rmc').onclick = () => { showCust(null); draw(); };
-    if ($('#loybtn')) $('#loybtn').onclick = () => { useLoyalty = !useLoyalty; showCust(customer); draw(); };
+    if ($('#loybtn')) $('#loybtn').onclick = () => { useLoyalty = !useLoyalty; if (useLoyalty) useWelcome = false; showCust(customer); draw(); };
+    if ($('#welbtn')) $('#welbtn').onclick = () => { useWelcome = !useWelcome; if (useWelcome) useLoyalty = false; showCust(customer); draw(); };
+    if ($('#mkcard')) $('#mkcard').onclick = act(async () => {
+      const loy = await GET(`/customers/${customer.id}/loyalty`);
+      customer.loyalty_code = loy.code; customer.loyalty_points = loy.points;
+      customer.loyalty_welcome_available = loy.welcome_discount_available ? 1 : 0; customer.loyalty = loy;
+      toast('Carte de fidélité créée — rabais de bienvenue de 10 % (max 20 $) disponible');
+      showCust(customer); draw();
+    });
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
   // Loyalty card scan: a barcode scanner types the code + Enter, like a
@@ -1122,7 +1155,7 @@ async function pagePOS(el) {
     if (!/^[0-9a-f]{18}$/.test(code)) return false;
     try {
       const c = await GET('/customers/by-loyalty/' + code);
-      useLoyalty = false; showCust(c); draw();
+      useLoyalty = false; useWelcome = false; showCust(c); draw();
       toast(`Client fidélité : ${c.first_name} ${c.last_name} — ${loyaltyLine(c).replace(/<[^>]+>/g, '')}`);
     } catch { toast('Carte de fidélité introuvable', true); }
     return true;
@@ -1170,15 +1203,18 @@ async function pageInvoice(el, id) {
     ? `<tr><td>${esc(taxLbl(S.tax_label || 'Tax 1'))}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(taxLbl(S.tax_label_2 || 'Tax 2'))}</td><td class="right">${money(i.tax2)}</td></tr>`
     : `<tr><td>${esc(i.tax_inclusive ? taxLbl(S.tax_label || 'Tax') : 'Tax')}</td><td class="right">${money(i.tax)}</td></tr>`;
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
-    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.loyalty ? `<br>${loyaltyLine({ loyalty: i.loyalty })}` : ''}${i.loyalty_credit_used > 0 ? `<br>Rabais fidélité appliqué : −${money(i.loyalty_credit_used)} (${i.loyalty_points_used} points)` : ''}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
+    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.loyalty ? `<br>${loyaltyLine({ loyalty: i.loyalty })}` : ''}${i.loyalty_credit_used > 0 ? `<br>Rabais fidélité appliqué : −${money(i.loyalty_credit_used)} (${i.loyalty_points_used} points)` : ''}${i.loyalty_welcome_used ? `<br>Rabais de bienvenue 10 % appliqué : −${money(i.loyalty_welcome_discount)}` : ''}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${i.loyalty_credit_used ? `<tr><td>Rabais fidélité (${i.loyalty_points_used} points)</td><td class="right">−${money(i.loyalty_credit_used)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${i.loyalty_credit_used ? `<tr><td>Rabais fidélité (${i.loyalty_points_used} points)</td><td class="right">−${money(i.loyalty_credit_used)}</td></tr>` : ''}${i.loyalty_welcome_used ? `<tr><td>Rabais de bienvenue 10 %</td><td class="right">−${money(i.loyalty_welcome_discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   const receiptDoc = () => invoiceReceiptHTML(i, S);
-  const loyaltyBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && (i.loyalty?.redeemable || 0) > 0
+  const loyaltyBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && !i.loyalty_welcome_used && (i.loyalty?.redeemable || 0) > 0
     ? `<button class="btn" id="loyapply">Appliquer le rabais fidélité (−${money(Math.min(i.loyalty.redeemable, Math.floor(Math.max(0, i.subtotal - i.discount) / 10) * 10))})</button>` : '';
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `${loyaltyBtn}<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const welcomeBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && !i.loyalty_welcome_used && i.loyalty?.welcome_discount_available
+    ? '<button class="btn" id="welapply">Appliquer 10 % bienvenue (max 20 $)</button>' : '';
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `${welcomeBtn}${loyaltyBtn}<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   if ($('#loyapply')) $('#loyapply').onclick = act(async () => { await POST(`/invoices/${i.id}/loyalty-credit`); toast('Rabais fidélité appliqué'); pageInvoice(el, id); });
+  if ($('#welapply')) $('#welapply').onclick = act(async () => { await POST(`/invoices/${i.id}/loyalty-welcome`); toast('Rabais de bienvenue de 10 % appliqué'); pageInvoice(el, id); });
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
