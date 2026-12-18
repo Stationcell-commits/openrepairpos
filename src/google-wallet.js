@@ -71,7 +71,7 @@ function loyaltyClass(settings, cfg, origin) {
 function loyaltyObject(customer, loyalty, cfg, origin) {
   const page = origin ? `${origin.replace(/\/$/, '')}/loyalty/${customer.loyalty_code}` : '';
   const obj = {
-    id: `${cfg.issuerId}.loyalty_v2_${customer.loyalty_code}`,
+    id: `${cfg.issuerId}.loyalty_v3_${customer.loyalty_code}`,
     classId: cfg.classId,
     state: 'ACTIVE',
     accountId: customer.loyalty_code,
@@ -80,7 +80,7 @@ function loyaltyObject(customer, loyalty, cfg, origin) {
     secondaryLoyaltyPoints: { label: 'Crédit disponible', balance: { string: `${Number(loyalty.credit || 0).toFixed(2)} $` } },
   };
   if (page) {
-    obj.barcode = { type: 'QR_CODE', value: page, alternateText: 'Carte de fidélité' };
+    obj.barcode = { type: 'CODE_128', value: customer.loyalty_code, alternateText: 'Présentez ce code-barres à la caisse' };
     obj.linksModuleData = { uris: [{ uri: page, description: 'Voir ma carte de fidélité', id: 'loyalty_page' }] };
   }
   return obj;
