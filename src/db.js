@@ -159,6 +159,20 @@ const MIGRATIONS = [
   ALTER TABLE invoices ADD COLUMN loyalty_credit_granted REAL NOT NULL DEFAULT 0;
   ALTER TABLE invoices ADD COLUMN loyalty_credit_used REAL NOT NULL DEFAULT 0;
   `,
+  // Loyalty model change (Dec 2026): points instead of purchase stamps.
+  // $1 spent before taxes = 1 point, 100 points = $10 off. Existing $20
+  // credits convert at the same value (credit x 10 = points, so $20 becomes
+  // 200 points); the old purchase counter is simply ignored. Old invoices
+  // get their granted/used credit converted to points too, so voiding one
+  // still reverses exactly what it did.
+  `
+  ALTER TABLE customers ADD COLUMN loyalty_points INTEGER NOT NULL DEFAULT 0;
+  UPDATE customers SET loyalty_points = CAST(ROUND(loyalty_credit * 10) AS INTEGER);
+  ALTER TABLE invoices ADD COLUMN loyalty_points_earned INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN loyalty_points_used INTEGER NOT NULL DEFAULT 0;
+  UPDATE invoices SET loyalty_points_earned = CAST(ROUND(loyalty_credit_granted * 10) AS INTEGER),
+                      loyalty_points_used = CAST(ROUND(loyalty_credit_used * 10) AS INTEGER);
+  `,
 ];
 
 function migrate() {

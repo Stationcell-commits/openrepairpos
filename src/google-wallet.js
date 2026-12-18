@@ -58,26 +58,28 @@ function loyaltyClass(settings, cfg, origin) {
     localizedProgramName: { defaultValue: { language: 'fr-CA', value: 'Fidélité' } },
     textModulesData: [{
       header: 'Comment ça marche',
-      body: 'Après 5 achats payés, réparations comprises, vous recevez 20 $ de crédit à appliquer sur un prochain achat ou une réparation en boutique.',
+      body: '1 $ dépensé avant taxes = 1 point, réparations comprises. 100 points = 10 $ de rabais sur un prochain achat ou une réparation en boutique. Taxes calculées sur le prix plein, rabais déduit du total.',
     }],
   };
   if (/^https:\/\//.test(logo)) cls.programLogo = { sourceUri: { uri: logo }, contentDescription: { defaultValue: { language: 'fr-CA', value: issuer } } };
-  if (/^https:\/\//.test(hero)) cls.heroImage = { sourceUri: { uri: hero }, contentDescription: { defaultValue: { language: 'fr-CA', value: `${issuer} — 5 achats = 20 $ gratuit` } } };
+  if (/^https:\/\//.test(hero)) cls.heroImage = { sourceUri: { uri: hero }, contentDescription: { defaultValue: { language: 'fr-CA', value: `${issuer} — 1 $ = 1 point, 100 points = 10 $` } } };
   return cls;
 }
 
 // One pass per customer, keyed by the unguessable loyalty code (never the
-// phone number). Points show the stamp counter, secondary points the credit.
+// phone number). Points balance first, redeemable dollars second. The v4
+// object id (and the loyalty_card_v3 class suffix in wrangler.jsonc) force
+// Google to pick up the points design instead of the old stamp card.
 function loyaltyObject(customer, loyalty, cfg, origin) {
   const page = origin ? `${origin.replace(/\/$/, '')}/loyalty/${customer.loyalty_code}` : '';
   const obj = {
-    id: `${cfg.issuerId}.loyalty_v3_${customer.loyalty_code}`,
+    id: `${cfg.issuerId}.loyalty_v4_${customer.loyalty_code}`,
     classId: cfg.classId,
     state: 'ACTIVE',
     accountId: customer.loyalty_code,
     accountName: customer.first_name || 'Client',
-    loyaltyPoints: { label: 'Achats', balance: { string: `${loyalty.purchases}/${loyalty.goal}` } },
-    secondaryLoyaltyPoints: { label: 'Crédit disponible', balance: { string: `${Number(loyalty.credit || 0).toFixed(2)} $` } },
+    loyaltyPoints: { label: 'Points', balance: { string: `${loyalty.points} pts` } },
+    secondaryLoyaltyPoints: { label: 'Rabais disponible', balance: { string: `${Number(loyalty.redeemable || 0).toFixed(2)} $` } },
   };
   if (page) {
     obj.barcode = { type: 'CODE_128', value: customer.loyalty_code, alternateText: 'Présentez ce code-barres à la caisse' };
@@ -124,7 +126,7 @@ async function accessToken(cfg) {
   return tokenCache.token;
 }
 
-// Push the current counter/credit to a pass the customer already saved.
+// Push the current points balance to a pass the customer already saved.
 // A 404 just means they never saved it — not an error.
 async function syncObject(customer, loyalty, settings, origin) {
   const cfg = config();
