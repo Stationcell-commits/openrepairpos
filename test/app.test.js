@@ -450,10 +450,27 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const page = await fetch(base + '/loyalty/' + loy.code);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Carte de fidélité/);
+    // Barcode scan at the till: staff lookup by loyalty code attaches the
+    // customer with the counter; bad/unknown codes fail, public cannot use it.
+    const scanned = await call('GET', `/api/customers/by-loyalty/${loy.code}`);
+    assert.equal(scanned.status, 200);
+    assert.equal(scanned.body.id, lc.id);
+    assert.equal(scanned.body.loyalty.purchases, 0);
+    assert.equal(scanned.body.loyalty.credit, 0); // the $20 was just applied to the pending invoice above
+    assert.equal((await call('GET', `/api/customers/by-loyalty/${loy.code.toUpperCase()}`)).body.id, lc.id);
+    assert.equal((await call('GET', '/api/customers/by-loyalty/not-a-code')).status, 400);
+    assert.equal((await call('GET', '/api/customers/by-loyalty/000000000000000000')).status, 404);
+    assert.equal((await call('GET', `/api/customers/by-loyalty/${loy.code}`, null, { cookie: '' })).status, 401);
     // POS/customer UI strings
     const appJs = await (await fetch(base + '/app.js')).text();
     assert.match(appJs, /Fidélité : \$\{purchases\}\/5 achats/);
     assert.match(appJs, /Appliquer le crédit de fidélité/);
+    assert.match(appJs, /Scanner la carte de fidélité du client/);
+    assert.match(appJs, /\/customers\/by-loyalty\//);
+    const barcodeJs = await (await fetch(base + '/barcode.js')).text();
+    assert.match(barcodeJs, /code128SVG/);
+    const loyaltyJs = await (await fetch(base + '/loyalty.js')).text();
+    assert.match(loyaltyJs, /Présentez ce code-barres à la caisse/);
   });
 
   await t.test('google wallet: no button without credentials, signed save link with them', async () => {
