@@ -389,88 +389,104 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 
 
-  await t.test('loyalty card: 5 paid purchases earn $20 credit, applied once with taxes after discount', async () => {
+  await t.test('loyalty points: 1 $ before taxes = 1 point, 100 points = 10 $ off in tranches', async () => {
     const lc = (await call('POST', '/api/customers', { first_name: 'Loyal', phone: '514-555-0199' })).body;
     const buy = async (price, extra = {}) => (await call('POST', '/api/invoices', {
       customer_id: lc.id, lines: [{ description: 'Achat fidélité', unit_price: price, taxable: 1 }],
       payments: [{ method: 'cash' }], ...extra,
     }));
-    // 3 retail purchases + 1 repair (ticket invoice) = 4/5
-    for (let i = 0; i < 3; i++) assert.equal((await buy(10)).body.status, 'paid');
+    const points = async () => (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
+    // $10.99 before taxes = 10 points (floor, taxes earn nothing)
+    const first = (await buy(10.99)).body;
+    assert.equal(first.loyalty_points_earned, 10);
+    let loy = await points();
+    assert.deepEqual([loy.points, loy.redeemable, loy.points_per_reward, loy.reward], [10, 0, 100, 10]);
+    // Repair invoice: points only once fully paid, on the pre-tax amount
     const tk2 = (await call('POST', '/api/tickets', { customer_id: lc.id, brand: 'Apple', model: 'iPhone 12', issue: 'battery' })).body;
     await call('POST', `/api/tickets/${tk2.id}/items`, { description: 'Labor', unit_price: 50 });
     const repairInv = (await call('POST', `/api/tickets/${tk2.id}/invoice`)).body;
-    let loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.equal(loy.purchases, 3); // unpaid repair does not count yet
+    assert.equal((await points()).points, 10); // unpaid repair earns nothing yet
     await call('POST', `/api/invoices/${repairInv.id}/payments`, { method: 'card', amount: repairInv.total });
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit], [4, 0]);
-    // 5th paid purchase grants the $20 credit and resets the counter
-    const fifth = (await buy(10)).body;
-    assert.equal(fifth.loyalty_credit_granted, 20);
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit, loy.goal], [0, 20, 5]);
-    // Applying it: $100 - $20 = $80 taxable, TPS 4.00 + TVQ 7.98, total 91.98
+    assert.equal((await points()).points, 60);
+    // Not enough points yet: redemption refused
+    assert.equal((await buy(50, { use_loyalty_credit: true })).status, 400);
+    // Reach 260 points, then redeem two $10 tranches on a $100 sale.
+    // Taxes stay on the full $100 (TPS 5.00 + TVQ 9.98) and the $20 comes
+    // off after taxes: total 94.98. The sale earns on $80 (loyalty discount
+    // excluded), not $100.
+    await buy(200);
+    assert.equal((await points()).points, 260);
     const used = (await buy(100, { use_loyalty_credit: true })).body;
     assert.equal(used.loyalty_credit_used, 20);
-    assert.equal(used.discount, 20);
-    assert.equal(used.tax1, 4);
-    assert.equal(used.tax2, 7.98);
-    assert.equal(used.total, 91.98);
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit], [1, 0]); // the credit purchase starts the next cycle
-    // No double use
-    assert.equal((await buy(50, { use_loyalty_credit: true })).status, 400);
-    // Earn again, then the credit is capped at the sale amount (never below $0)
-    for (let i = 0; i < 4; i++) await buy(10);
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit], [0, 20]);
-    const capped = (await call('POST', '/api/invoices', {
-      customer_id: lc.id, lines: [{ description: 'Étui', unit_price: 15, taxable: 1 }], use_loyalty_credit: true,
-    })).body;
-    assert.equal(capped.loyalty_credit_used, 15);
-    assert.equal(capped.total, 0);
-    assert.equal(capped.status, 'paid');
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit], [1, 5]);
-    // Voiding gives the used credit back and un-counts the purchase
+    assert.equal(used.loyalty_points_used, 200);
+    assert.equal(used.discount, 0); // loyalty discount is not a pre-tax discount
+    assert.equal(used.tax1, 5);
+    assert.equal(used.tax2, 9.98);
+    assert.equal(used.total, 94.98);
+    assert.equal(used.loyalty_points_earned, 80);
+    loy = await points();
+    assert.deepEqual([loy.points, loy.redeemable], [140, 10]);
+    // Tranches are capped by the sale: $15 sale takes one $10 tranche only,
+    // taxes still on the full $15, earns on the remaining $5.
+    const capped = (await buy(15, { use_loyalty_credit: true })).body;
+    assert.equal(capped.loyalty_credit_used, 10);
+    assert.equal(capped.loyalty_points_used, 100);
+    assert.equal(capped.tax, 2.25); // TPS 0.75 + TVQ 1.50 on the full $15
+    assert.equal(capped.total, 7.25); // 15 + 2.25 taxes - 10 loyalty
+    assert.equal(capped.loyalty_points_earned, 5);
+    assert.equal((await points()).points, 45);
+    // Voiding gives the spent points back and takes the earned ones away
     await call('POST', `/api/invoices/${capped.id}/void`);
-    loy = (await call('GET', `/api/customers/${lc.id}/loyalty`)).body;
-    assert.deepEqual([loy.purchases, loy.credit], [0, 20]);
-    // Apply to an existing unpaid invoice (ticket flow), once only
+    assert.equal((await points()).points, 140);
+    // Voiding an invoice whose earned points were already spent is blocked:
+    // earn 100, spend them, then the earning invoice cannot be voided.
+    const earner = (await buy(100)).body; // 140 + 100 = 240
+    const spender = (await buy(25, { use_loyalty_credit: true })).body; // -200 pts, +5 earned
+    assert.equal(spender.loyalty_points_used, 200);
+    assert.equal((await points()).points, 45);
+    assert.equal((await call('POST', `/api/invoices/${earner.id}/void`)).status, 400);
+    await call('POST', `/api/invoices/${spender.id}/void`); // points come back
+    assert.equal((await points()).points, 240);
+    assert.equal((await call('POST', `/api/invoices/${earner.id}/void`)).status, 200);
+    assert.equal((await points()).points, 140);
+    // Redeem on an existing unpaid invoice (ticket flow), once only
     const pending = (await call('POST', '/api/invoices', { customer_id: lc.id, lines: [{ description: 'Écran', unit_price: 100, taxable: 1 }] })).body;
     const applied = (await call('POST', `/api/invoices/${pending.id}/loyalty-credit`)).body;
-    assert.equal(applied.total, 91.98);
+    assert.equal(applied.loyalty_credit_used, 10); // 140 points = one tranche
+    assert.equal(applied.total, 104.98); // 100 + TPS 5.00 + TVQ 9.98 - 10 loyalty
     assert.equal((await call('POST', `/api/invoices/${pending.id}/loyalty-credit`)).status, 400);
-    // Public balance page by code: numbers only, no phone/email
+    assert.equal((await points()).points, 40);
+    // Public balance page by code: points only, no phone/email
+    loy = await points();
     const pub = (await call('GET', `/api/loyalty/${loy.code}`, null, { cookie: '' })).body;
     assert.equal(pub.first_name, 'Loyal');
-    assert.equal(pub.goal, 5);
+    assert.deepEqual([pub.points, pub.points_per_reward, pub.reward], [40, 100, 10]);
     assert.ok(!JSON.stringify(pub).includes('514-555-0199'));
     const page = await fetch(base + '/loyalty/' + loy.code);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Carte de fidélité/);
     // Barcode scan at the till: staff lookup by loyalty code attaches the
-    // customer with the counter; bad/unknown codes fail, public cannot use it.
+    // customer with the points; bad/unknown codes fail, public cannot use it.
     const scanned = await call('GET', `/api/customers/by-loyalty/${loy.code}`);
     assert.equal(scanned.status, 200);
     assert.equal(scanned.body.id, lc.id);
-    assert.equal(scanned.body.loyalty.purchases, 0);
-    assert.equal(scanned.body.loyalty.credit, 0); // the $20 was just applied to the pending invoice above
+    assert.equal(scanned.body.loyalty_points, 40);
+    assert.equal(scanned.body.loyalty.points, 40);
     assert.equal((await call('GET', `/api/customers/by-loyalty/${loy.code.toUpperCase()}`)).body.id, lc.id);
     assert.equal((await call('GET', '/api/customers/by-loyalty/not-a-code')).status, 400);
     assert.equal((await call('GET', '/api/customers/by-loyalty/000000000000000000')).status, 404);
     assert.equal((await call('GET', `/api/customers/by-loyalty/${loy.code}`, null, { cookie: '' })).status, 401);
     // POS/customer UI strings
     const appJs = await (await fetch(base + '/app.js')).text();
-    assert.match(appJs, /Fidélité : \$\{purchases\}\/5 achats/);
-    assert.match(appJs, /Appliquer le crédit de fidélité/);
+    assert.match(appJs, /Fidélité : \$\{points\} points/);
+    assert.match(appJs, /Appliquer le rabais fidélité/);
     assert.match(appJs, /Scanner la carte de fidélité du client/);
     assert.match(appJs, /\/customers\/by-loyalty\//);
     const barcodeJs = await (await fetch(base + '/barcode.js')).text();
     assert.match(barcodeJs, /code128SVG/);
     const loyaltyJs = await (await fetch(base + '/loyalty.js')).text();
     assert.match(loyaltyJs, /Présentez ce code-barres à la caisse/);
+    assert.match(loyaltyJs, /100 points = /);
   });
 
   await t.test('google wallet: no button without credentials, signed save link with them', async () => {
@@ -492,7 +508,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(gw.configured(), true);
       const url = await gw.saveUrl(
         { first_name: 'Wallet', loyalty_code: gloy.code },
-        { purchases: 3, goal: 5, credit: 20 },
+        { points: 260, redeemable: 20 },
         { store_name: 'StationCell' }, 'https://openrepairpos.example');
       assert.ok(url.startsWith('https://pay.google.com/gp/v/save/'));
       const [h, body, sig] = url.split('/').pop().split('.');
@@ -506,9 +522,12 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(claims.payload.loyaltyClasses[0].programLogo.sourceUri.uri, 'https://openrepairpos.example/wallet-logo.png');
       assert.equal(claims.payload.loyaltyClasses[0].heroImage.sourceUri.uri, 'https://openrepairpos.example/wallet-hero.png');
       const obj = claims.payload.loyaltyObjects[0];
-      assert.equal(obj.id, `3388000000012345678.loyalty_v3_${gloy.code}`);
-      assert.equal(obj.loyaltyPoints.balance.string, '3/5');
+      assert.equal(obj.id, `3388000000012345678.loyalty_v4_${gloy.code}`);
+      assert.equal(obj.loyaltyPoints.label, 'Points');
+      assert.equal(obj.loyaltyPoints.balance.string, '260 pts');
       assert.equal(obj.secondaryLoyaltyPoints.balance.string, '20.00 $');
+      assert.equal(obj.barcode.type, 'CODE_128');
+      assert.match(claims.payload.loyaltyClasses[0].textModulesData[0].body, /100 points = 10 \$ de rabais/);
       assert.ok(!JSON.stringify(claims).includes('514-555-0177'));
       const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h}.${body}`), publicKey, Buffer.from(sig, 'base64url'));
       assert.equal(ok, true);
@@ -528,7 +547,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal(created.status, 200, JSON.stringify(created.body));
     assert.equal(created.body.existing, false);
     assert.match(created.body.loyalty_url, /\/loyalty\/[0-9a-f]{18}$/);
-    assert.equal(created.body.purchases, 0);
+    assert.deepEqual([created.body.points, created.body.points_per_reward, created.body.reward], [0, 100, 10]);
     assert.ok(!JSON.stringify(created.body).includes('555-0133'));
     // Same phone, different formatting + matching first name: same card back.
     const again = await call('POST', '/api/loyalty/register', { name: 'Marie', phone: '+1 514-555-0133' }, cors);
