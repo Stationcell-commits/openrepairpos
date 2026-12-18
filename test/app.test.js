@@ -509,6 +509,33 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const loyaltyJs = await (await fetch(base + '/loyalty.js')).text();
     assert.match(loyaltyJs, /Présentez ce code-barres à la caisse/);
     assert.match(loyaltyJs, /100 points = /);
+    // Staff loyalty list: only card holders, richest balance first, totals
+    // in circulation, search by name/phone, no card code leaked.
+    const noCard = (await call('POST', '/api/customers', { first_name: 'Sanscarte', phone: '514-555-0100' })).body;
+    const list = await call('GET', '/api/loyalty-members?limit=5000');
+    assert.equal(list.status, 200);
+    const ids = list.body.members.map((m) => m.id);
+    assert.ok(ids.includes(lc.id) && ids.includes(zc.id));
+    assert.ok(!ids.includes(noCard.id)); // no card created = not listed
+    const sorted = [...list.body.members].sort((a, b) => b.points - a.points);
+    assert.deepEqual(list.body.members.map((m) => m.points), sorted.map((m) => m.points));
+    const loyalRow = list.body.members.find((m) => m.id === lc.id);
+    assert.deepEqual([loyalRow.points, loyalRow.redeemable, loyalRow.phone], [40, 0, '514-555-0199']);
+    const zeroRow = list.body.members.find((m) => m.id === zc.id);
+    assert.deepEqual([zeroRow.points, zeroRow.redeemable], [100, 10]);
+    assert.equal(list.body.totals.cards, list.body.members.length);
+    assert.equal(list.body.totals.points, list.body.members.reduce((s, m) => s + m.points, 0));
+    assert.equal(list.body.totals.redeemable, list.body.members.reduce((s, m) => s + m.redeemable, 0));
+    assert.ok(!JSON.stringify(list.body).includes(loy.code));
+    const byPhone = (await call('GET', '/api/loyalty-members?q=5550199')).body;
+    assert.deepEqual(byPhone.members.map((m) => m.id), [lc.id]);
+    assert.equal(byPhone.totals.cards, list.body.totals.cards); // totals stay global while searching
+    const byName = (await call('GET', '/api/loyalty-members?q=Zero')).body;
+    assert.ok(byName.members.some((m) => m.id === zc.id));
+    assert.equal((await call('GET', '/api/loyalty-members', null, { cookie: '' })).status, 401);
+    assert.match(appJs, /#\/loyalty', 'Fidélité'/);
+    assert.match(appJs, /\/loyalty-members/);
+    assert.match(appJs, /Points en circulation/);
   });
 
   await t.test('google wallet: no button without credentials, signed save link with them', async () => {
