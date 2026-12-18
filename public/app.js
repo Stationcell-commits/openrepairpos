@@ -292,6 +292,12 @@ function bindKanban(reload) {
   });
 }
 
+// Loyalty card line: "Fidélité : X/5 achats" plus the $20 credit when available.
+function loyaltyLine(c) {
+  const purchases = Math.min(5, Math.max(0, Number(c?.loyalty_purchases ?? c?.loyalty?.purchases) || 0));
+  const credit = Number(c?.loyalty_credit ?? c?.loyalty?.credit) || 0;
+  return `Fidélité : ${purchases}/5 achats${credit > 0 ? ` · <b>Crédit de ${money(credit)} disponible</b>` : ''}`;
+}
 function customerPicker(container, onPick) {
   container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Search customer by name or phone…" autocomplete="off"><button type="button" class="btn" id="cnew">+ New customer</button></div><div id="cres"></div>`;
   let t;
@@ -433,6 +439,7 @@ async function pageTicket(el, id) {
       ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" style="margin-top:8px">+ Take deposit</button>'}
       <div class="small muted" style="margin-top:6px">Deposits are applied automatically when you create the invoice.</div></div>
     <div class="card"><h2>Customer</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
+      <div style="margin-top:6px">${loyaltyLine(t)}</div>
       <div class="hr"></div><h3>Tracking link</h3><div class="code">${esc(trackUrl)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="copy">Copy</button><a class="btn sm" target="_blank" href="${esc(trackUrl)}">Open</a></div></div>
     <div class="card"><h2>Terms & signature</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="signature"><div class="small muted">Accepted ${dt(t.terms_accepted_at)}</div>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Collect signature</button>`}</div>
     <div class="card small muted">Created ${dt(t.created_at)}<br>Updated ${dt(t.updated_at)}<br>Warranty ${esc(warrantyLabel(t.warranty_days))}</div>
@@ -822,14 +829,21 @@ async function pageCustomers(el) {
 }
 async function pageCustomer(el, id) {
   const c = await GET('/customers/' + id);
+  const loyalty = await GET(`/customers/${id}/loyalty`);
+  const loyaltyUrl = `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/loyalty/${loyalty.code}`;
   el.innerHTML = pageTop(`${esc(c.first_name)} ${esc(c.last_name)}`, `<button class="btn" id="edit">Edit</button>${isRole('manager') ? '<button class="btn" id="credit">Store credit</button>' : ''}<a class="btn primary" href="#/tickets/new?customer=${c.id}">+ New ticket</a>`) + `
   <div class="split"><div class="grid">
     <div class="card"><h2>Tickets</h2>${c.tickets.length ? `<table>${c.tickets.map((t) => `<tr class="click" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.brand)} ${esc(t.model)}<div class="small muted">${esc(t.issue)}</div></td><td>${statusPill(t.status)}</td><td>${d(t.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">None</div>'}</div>
     <div class="card"><h2>Invoices</h2>${c.invoices.length ? `<table>${c.invoices.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${statusPill(i.status)}</td><td class="right">${money(i.total)}</td><td>${d(i.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">None</div>'}</div>
   </div><div class="card"><h2>Contact</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>
     <div class="hr"></div><h3>Store credit</h3><div class="stat"><div class="n">${money(c.store_credit)}</div></div>
+    <div class="hr"></div><h3>Carte de fidélité</h3><div>${loyaltyLine(c)}</div>
+    <div class="small muted" style="margin-top:4px">Après 5 achats payés (réparations comprises) : crédit de 20 $ sur un achat suivant.</div>
+    <div style="width:120px;margin-top:8px">${qrSVG(loyaltyUrl)}</div>
+    <div class="code">${esc(loyaltyUrl)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="copyloy">Copy</button><a class="btn sm" target="_blank" href="${esc(loyaltyUrl)}">Open</a></div>
     ${c.notes ? `<div class="hr"></div><h3>Notes</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Customer since ${d(c.created_at)}</div></div></div>`;
   bindRows(el);
+  $('#copyloy').onclick = () => navigator.clipboard.writeText(loyaltyUrl).then(() => toast('Copied'));
   $('#edit').onclick = () => editCustomer(c, () => pageCustomer(el, id));
   if ($('#credit')) $('#credit').onclick = () => {
     const m = modal(`<h2>Adjust store credit</h2><form id="sf">${field('Amount (negative to deduct)', inp('amount', '', 'type="number" step="0.01" required autofocus'))}${field('Reason', inp('reason'))}<button class="btn primary">Save</button></form>`);
@@ -980,7 +994,7 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false;
+  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false; let useLoyalty = false;
   // Load the whole catalog (up to 5000): the server defaults to 200 rows, and with a
   // large repair catalog the search box would otherwise never find items past the
   // first 200 alphabetically. Tiles still show only the first 60 matches.
@@ -1005,7 +1019,9 @@ async function pagePOS(el) {
   const totals = () => {
     const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
     const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
-    const disc = Math.min(discount, sub); const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
+    const manualDisc = Math.min(discount, sub);
+    const loyaltyAmt = useLoyalty && customer ? Math.min(Number(customer.loyalty_credit) || 0, Math.max(0, sub - manualDisc)) : 0;
+    const disc = manualDisc + loyaltyAmt; const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
     if (taxInclusive) {
       // Prices already include the taxes: pull them out of the taxable part.
       // The second tax absorbs the rounding so base + tax1 + tax2 = price.
@@ -1052,7 +1068,7 @@ async function pagePOS(el) {
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
     if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
     if ($('#taxincl')) $('#taxincl').onchange = (e) => { taxInclusive = e.target.checked; drawTotals(); };
-    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; draw(); };
+    if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; taxInclusive = false; useLoyalty = false; showCust(customer); draw(); };
     $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
       const lines = cart.filter((l) => l.qty > 0);
       if (!lines.length) throw new Error('Cart is empty');
@@ -1060,12 +1076,17 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, payments: method ? [{ method, reference }] : [] });
-      toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, use_loyalty_credit: useLoyalty, payments: method ? [{ method, reference }] : [] });
+      toast('Sale ' + inv.number + ' saved' + (inv.loyalty_credit_granted > 0 ? ' — crédit de fidélité de 20 $ gagné !' : '')); location.hash = '#/invoices/' + inv.id;
     })));
   };
-  const showCust = (c) => { customer = c; $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>` : '<button class="btn sm" id="addc">+ Attach customer</button>';
-    if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
+  const showCust = (c) => { customer = c; if (!c) useLoyalty = false;
+    const credit = Number(c?.loyalty_credit) || 0;
+    $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>
+      <div class="small" style="margin-top:4px">${loyaltyLine(c)}${credit > 0 ? ` <button class="btn sm${useLoyalty ? ' primary' : ''}" id="loybtn">${useLoyalty ? 'Crédit de fidélité appliqué ✓' : 'Appliquer le crédit de fidélité'}</button>` : ''}</div>`
+      : '<button class="btn sm" id="addc">+ Attach customer</button>';
+    if ($('#rmc')) $('#rmc').onclick = () => { showCust(null); draw(); };
+    if ($('#loybtn')) $('#loybtn').onclick = () => { useLoyalty = !useLoyalty; showCust(customer); draw(); };
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Customer</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
   $('#q').oninput = tiles;
@@ -1106,12 +1127,15 @@ async function pageInvoice(el, id) {
     ? `<tr><td>${esc(taxLbl(S.tax_label || 'Tax 1'))}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(taxLbl(S.tax_label_2 || 'Tax 2'))}</td><td class="right">${money(i.tax2)}</td></tr>`
     : `<tr><td>${esc(i.tax_inclusive ? taxLbl(S.tax_label || 'Tax') : 'Tax')}</td><td class="right">${money(i.tax)}</td></tr>`;
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
-    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
+    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.loyalty ? `<br>${loyaltyLine({ loyalty: i.loyalty })}` : ''}${i.loyalty_credit_used > 0 ? `<br>Crédit de fidélité appliqué : −${money(i.loyalty_credit_used)}` : ''}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   const receiptDoc = () => invoiceReceiptHTML(i, S);
-  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const loyaltyBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && (i.loyalty?.credit || 0) > 0
+    ? `<button class="btn" id="loyapply">Appliquer le crédit de fidélité (${money(i.loyalty.credit)})</button>` : '';
+  el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `${loyaltyBtn}<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  if ($('#loyapply')) $('#loyapply').onclick = act(async () => { await POST(`/invoices/${i.id}/loyalty-credit`); toast('Crédit de fidélité appliqué'); pageInvoice(el, id); });
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });

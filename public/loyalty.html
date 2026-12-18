@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Carte de fidélité</title>
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    .wrap { max-width: 560px; margin: 0 auto; padding: 24px 16px; }
+    .stamps { display: flex; gap: 8px; margin: 14px 0; }
+    .stamps i { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; font-style: normal; color: var(--muted); }
+    .stamps i.done { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 700; }
+    .credit { font-size: 28px; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app"><div class="muted">Chargement…</div></div>
+  <script src="/loyalty.js"></script>
+</body>
+</html>
