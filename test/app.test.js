@@ -411,28 +411,27 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     // Not enough points yet: redemption refused
     assert.equal((await buy(50, { use_loyalty_credit: true })).status, 400);
     // Reach 260 points, then redeem two $10 tranches on a $100 sale.
-    // Taxes stay on the full $100 (TPS 5.00 + TVQ 9.98) and the $20 comes
-    // off after taxes: total 94.98. The sale earns on $80 (loyalty discount
-    // excluded), not $100.
+    // The $20 comes off before taxes: $80 taxable (TPS 4.00 + TVQ 7.98),
+    // total 91.98. The sale earns on $80 (loyalty discount excluded).
     await buy(200);
     assert.equal((await points()).points, 260);
     const used = (await buy(100, { use_loyalty_credit: true })).body;
     assert.equal(used.loyalty_credit_used, 20);
     assert.equal(used.loyalty_points_used, 200);
-    assert.equal(used.discount, 0); // loyalty discount is not a pre-tax discount
-    assert.equal(used.tax1, 5);
-    assert.equal(used.tax2, 9.98);
-    assert.equal(used.total, 94.98);
+    assert.equal(used.discount, 0); // loyalty amount is stored separately from ordinary discount
+    assert.equal(used.tax1, 4);
+    assert.equal(used.tax2, 7.98);
+    assert.equal(used.total, 91.98);
     assert.equal(used.loyalty_points_earned, 80);
     loy = await points();
     assert.deepEqual([loy.points, loy.redeemable], [140, 10]);
     // Tranches are capped by the sale: $15 sale takes one $10 tranche only,
-    // taxes still on the full $15, earns on the remaining $5.
+    // taxes on the remaining $5, earns on that $5.
     const capped = (await buy(15, { use_loyalty_credit: true })).body;
     assert.equal(capped.loyalty_credit_used, 10);
     assert.equal(capped.loyalty_points_used, 100);
-    assert.equal(capped.tax, 2.25); // TPS 0.75 + TVQ 1.50 on the full $15
-    assert.equal(capped.total, 7.25); // 15 + 2.25 taxes - 10 loyalty
+    assert.equal(capped.tax, 0.75); // TPS 0.25 + TVQ 0.50 on the remaining $5
+    assert.equal(capped.total, 5.75); // 15 - 10 loyalty + 0.75 taxes
     assert.equal(capped.loyalty_points_earned, 5);
     assert.equal((await points()).points, 45);
     // Voiding gives the spent points back and takes the earned ones away
@@ -453,9 +452,32 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const pending = (await call('POST', '/api/invoices', { customer_id: lc.id, lines: [{ description: 'Écran', unit_price: 100, taxable: 1 }] })).body;
     const applied = (await call('POST', `/api/invoices/${pending.id}/loyalty-credit`)).body;
     assert.equal(applied.loyalty_credit_used, 10); // 140 points = one tranche
-    assert.equal(applied.total, 104.98); // 100 + TPS 5.00 + TVQ 9.98 - 10 loyalty
+    assert.equal(applied.tax1, 4.5); // $100 - $10 loyalty = $90 taxable
+    assert.equal(applied.tax2, 8.98);
+    assert.equal(applied.total, 103.48); // 90 + TPS 4.50 + TVQ 8.98
     assert.equal((await call('POST', `/api/invoices/${pending.id}/loyalty-credit`)).status, 400);
     assert.equal((await points()).points, 40);
+    // Mehdi's example: a $10 item paid with 100 points costs $0 total,
+    // taxes included, and earns nothing. Adding a line afterwards keeps
+    // the loyalty discount before taxes; voiding returns the points.
+    const zc = (await call('POST', '/api/customers', { first_name: 'Zero', phone: '514-555-0111' })).body;
+    const zbuy = async (price, extra = {}) => (await call('POST', '/api/invoices', {
+      customer_id: zc.id, lines: [{ description: 'Article', unit_price: price, taxable: 1 }],
+      payments: [{ method: 'cash' }], ...extra,
+    })).body;
+    await zbuy(100); // earns 100 points
+    const zero = await zbuy(10, { use_loyalty_credit: true });
+    assert.equal(zero.loyalty_credit_used, 10);
+    assert.equal(zero.tax, 0);
+    assert.equal(zero.total, 0);
+    assert.equal(zero.status, 'paid');
+    assert.equal(zero.loyalty_points_earned, 0);
+    assert.equal((await call('GET', `/api/customers/${zc.id}/loyalty`)).body.points, 0);
+    const grown = (await call('POST', `/api/invoices/${zero.id}/lines`, { description: 'Extra', unit_price: 10 })).body;
+    assert.equal(grown.tax, 1.5); // $20 - $10 loyalty = $10 taxable
+    assert.equal(grown.total, 11.5);
+    await call('POST', `/api/invoices/${zero.id}/void`);
+    assert.equal((await call('GET', `/api/customers/${zc.id}/loyalty`)).body.points, 100);
     // Public balance page by code: points only, no phone/email
     loy = await points();
     const pub = (await call('GET', `/api/loyalty/${loy.code}`, null, { cookie: '' })).body;
