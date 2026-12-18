@@ -502,6 +502,8 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const appJs = await (await fetch(base + '/app.js')).text();
     assert.match(appJs, /Fidélité : \$\{points\} points/);
     assert.match(appJs, /Appliquer le rabais fidélité/);
+    assert.match(appJs, /Appliquer 10 % bienvenue \(max 20 \$\)/);
+    assert.match(appJs, /use_welcome_discount/);
     assert.match(appJs, /Scanner la carte de fidélité du client/);
     assert.match(appJs, /\/customers\/by-loyalty\//);
     const barcodeJs = await (await fetch(base + '/barcode.js')).text();
@@ -509,6 +511,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const loyaltyJs = await (await fetch(base + '/loyalty.js')).text();
     assert.match(loyaltyJs, /Présentez ce code-barres à la caisse/);
     assert.match(loyaltyJs, /100 points = /);
+    assert.match(loyaltyJs, /10 % de rabais sur ton premier achat, jusqu'à 20 \$/);
     // Staff loyalty list: only card holders, richest balance first, totals
     // in circulation, search by name/phone, no card code leaked.
     const noCard = (await call('POST', '/api/customers', { first_name: 'Sanscarte', phone: '514-555-0100' })).body;
@@ -538,6 +541,87 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.match(appJs, /Points en circulation/);
   });
 
+  await t.test('loyalty welcome: new cards get 10% off once (max $20), never stacked with points', async () => {
+    const wc = (await call('POST', '/api/customers', { first_name: 'Bienvenue', phone: '514-555-0144' })).body;
+    const wloy = async () => (await call('GET', `/api/customers/${wc.id}/loyalty`)).body;
+    // Creating the card in the till grants the offer; looking again does not re-grant it later.
+    let loy = await wloy();
+    assert.deepEqual([loy.welcome_discount_available, loy.welcome_discount_percent, loy.welcome_discount_max], [true, 10, 20]);
+    const wbuy = async (price, extra = {}) => call('POST', '/api/invoices', {
+      customer_id: wc.id, lines: [{ description: 'Premier achat', unit_price: price, taxable: 1 }],
+      payments: [{ method: 'cash' }], ...extra,
+    });
+    // 10% off the pre-tax amount: $100 - $10 welcome = $90 taxable,
+    // total 103.48, and the sale earns points on the $90 actually paid.
+    const first = (await wbuy(100, { use_welcome_discount: true })).body;
+    assert.equal(first.loyalty_welcome_discount, 10);
+    assert.equal(first.loyalty_welcome_used, 1);
+    assert.equal(first.discount, 0); // stored separately from ordinary discount
+    assert.equal(first.tax1, 4.5);
+    assert.equal(first.tax2, 8.98);
+    assert.equal(first.total, 103.48);
+    assert.equal(first.loyalty_points_earned, 90);
+    loy = await wloy();
+    assert.deepEqual([loy.points, loy.welcome_discount_available], [90, false]);
+    // Once only: a second use is refused and changes nothing.
+    assert.equal((await wbuy(100, { use_welcome_discount: true })).status, 400);
+    assert.equal((await wloy()).points, 90);
+    // Voiding hands the offer back (and takes the earned points away).
+    await call('POST', `/api/invoices/${first.id}/void`);
+    loy = await wloy();
+    assert.deepEqual([loy.points, loy.welcome_discount_available], [0, true]);
+    // Earn 100 points without touching the welcome offer, then both
+    // together are refused and neither is consumed.
+    await wbuy(100);
+    assert.equal((await wbuy(100, { use_welcome_discount: true, use_loyalty_credit: true })).status, 400);
+    loy = await wloy();
+    assert.deepEqual([loy.points, loy.welcome_discount_available], [100, true]);
+    // Points alone still work and leave the welcome offer for later.
+    const pointsSale = (await wbuy(100, { use_loyalty_credit: true })).body;
+    assert.equal(pointsSale.loyalty_credit_used, 10);
+    assert.equal(pointsSale.loyalty_welcome_used, 0);
+    loy = await wloy();
+    assert.deepEqual([loy.points, loy.welcome_discount_available], [90, true]);
+    // Apply the welcome discount to an existing unpaid invoice, once;
+    // points cannot be stacked on it afterwards.
+    const pending = (await call('POST', '/api/invoices', { customer_id: wc.id, lines: [{ description: 'Écran', unit_price: 100, taxable: 1 }] })).body;
+    const applied = (await call('POST', `/api/invoices/${pending.id}/loyalty-welcome`)).body;
+    assert.equal(applied.loyalty_welcome_discount, 10);
+    assert.equal(applied.total, 103.48);
+    assert.equal((await call('POST', `/api/invoices/${pending.id}/loyalty-welcome`)).status, 400);
+    assert.equal((await call('POST', `/api/invoices/${pending.id}/loyalty-credit`)).status, 400);
+    assert.equal((await wloy()).welcome_discount_available, false);
+    // The staff list flags who still has the offer.
+    const list = (await call('GET', '/api/loyalty-members?q=Bienvenue')).body;
+    assert.equal(list.members[0].welcome_discount_available, false);
+    assert.equal(typeof list.totals.welcome_available, 'number');
+    // Tax-inclusive sale: 10% of the pre-tax base inside the price
+    // ($114.98 incl. taxes = $100 before taxes, so $10 welcome, $103.48 due).
+    const tc = (await call('POST', '/api/customers', { first_name: 'Taxincl', phone: '514-555-0145' })).body;
+    await call('GET', `/api/customers/${tc.id}/loyalty`);
+    const incl = (await call('POST', '/api/invoices', {
+      customer_id: tc.id, lines: [{ description: 'Écran taxes incluses', unit_price: 114.98, taxable: 1 }],
+      tax_inclusive: true, use_welcome_discount: true, payments: [{ method: 'cash' }],
+    })).body;
+    assert.equal(incl.loyalty_welcome_discount, 10);
+    assert.equal(incl.total, 103.48);
+    assert.equal(incl.loyalty_points_earned, 90);
+    // Cap: 10% of a $300 pre-tax purchase would be $30, but the welcome
+    // discount stops at $20, so $280 stays taxable (total 321.93) and
+    // the sale earns points on the $280 actually paid.
+    const cc = (await call('POST', '/api/customers', { first_name: 'Plafond', phone: '514-555-0146' })).body;
+    await call('GET', `/api/customers/${cc.id}/loyalty`);
+    const capped = (await call('POST', '/api/invoices', {
+      customer_id: cc.id, lines: [{ description: 'Gros premier achat', unit_price: 300, taxable: 1 }],
+      use_welcome_discount: true, payments: [{ method: 'cash' }],
+    })).body;
+    assert.equal(capped.loyalty_welcome_discount, 20);
+    assert.equal(capped.tax1, 14);
+    assert.equal(capped.tax2, 27.93);
+    assert.equal(capped.total, 321.93);
+    assert.equal(capped.loyalty_points_earned, 280);
+  });
+
   await t.test('google wallet: no button without credentials, signed save link with them', async () => {
     const gc = (await call('POST', '/api/customers', { first_name: 'Wallet', phone: '514-555-0177' })).body;
     const gloy = (await call('GET', `/api/customers/${gc.id}/loyalty`)).body;
@@ -557,7 +641,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(gw.configured(), true);
       const url = await gw.saveUrl(
         { first_name: 'Wallet', loyalty_code: gloy.code },
-        { points: 260, redeemable: 20 },
+        { points: 260, redeemable: 20, welcome_discount_available: true },
         { store_name: 'StationCell' }, 'https://openrepairpos.example');
       assert.ok(url.startsWith('https://pay.google.com/gp/v/save/'));
       const [h, body, sig] = url.split('/').pop().split('.');
@@ -577,6 +661,8 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
       assert.equal(obj.secondaryLoyaltyPoints.balance.string, '20.00 $');
       assert.equal(obj.barcode.type, 'CODE_128');
       assert.match(claims.payload.loyaltyClasses[0].textModulesData[0].body, /100 points = 10 \$ de rabais/);
+      assert.match(claims.payload.loyaltyClasses[0].textModulesData[0].body, /10 % de rabais sur ton premier achat, jusqu’à 20 \$/);
+      assert.match(obj.textModulesData[0].body, /10 % de rabais sur ton premier achat, jusqu’à 20 \$/);
       assert.ok(!JSON.stringify(claims).includes('514-555-0177'));
       const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h}.${body}`), publicKey, Buffer.from(sig, 'base64url'));
       assert.equal(ok, true);
@@ -597,11 +683,13 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal(created.body.existing, false);
     assert.match(created.body.loyalty_url, /\/loyalty\/[0-9a-f]{18}$/);
     assert.deepEqual([created.body.points, created.body.points_per_reward, created.body.reward], [0, 100, 10]);
+    assert.deepEqual([created.body.welcome_discount_available, created.body.welcome_discount_percent, created.body.welcome_discount_max], [true, 10, 20]);
     assert.ok(!JSON.stringify(created.body).includes('555-0133'));
     // Same phone, different formatting + matching first name: same card back.
     const again = await call('POST', '/api/loyalty/register', { name: 'Marie', phone: '+1 514-555-0133' }, cors);
     assert.equal(again.body.existing, true);
     assert.equal(again.body.code, created.body.code);
+    assert.equal(again.body.welcome_discount_available, true); // still unused, not re-granted twice
     // Wrong name for that phone: refused, no card leaked.
     const wrong = await call('POST', '/api/loyalty/register', { name: 'Autre Personne', phone: '5145550133' }, cors);
     assert.equal(wrong.status, 400);
