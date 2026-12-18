@@ -518,6 +518,35 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     }
   });
 
+  await t.test('public loyalty signup from website: create, existing card, validation, CORS', async () => {
+    const cors = { cookie: '', Origin: 'https://stationcell.ca' };
+    const created = await call('POST', '/api/loyalty/register', { name: 'Marie Tremblay', phone: '(514) 555-0133' }, cors);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.existing, false);
+    assert.match(created.body.loyalty_url, /\/loyalty\/[0-9a-f]{18}$/);
+    assert.equal(created.body.purchases, 0);
+    assert.ok(!JSON.stringify(created.body).includes('555-0133'));
+    // Same phone, different formatting + matching first name: same card back.
+    const again = await call('POST', '/api/loyalty/register', { name: 'Marie', phone: '+1 514-555-0133' }, cors);
+    assert.equal(again.body.existing, true);
+    assert.equal(again.body.code, created.body.code);
+    // Wrong name for that phone: refused, no card leaked.
+    const wrong = await call('POST', '/api/loyalty/register', { name: 'Autre Personne', phone: '5145550133' }, cors);
+    assert.equal(wrong.status, 400);
+    assert.ok(!JSON.stringify(wrong.body).includes(created.body.code));
+    // Email-only signup, then found again by email.
+    const byEmail = await call('POST', '/api/loyalty/register', { name: 'Karim B', email: 'Karim@Example.com' }, cors);
+    assert.equal(byEmail.status, 200);
+    const byEmail2 = await call('POST', '/api/loyalty/register', { name: 'Karim', email: 'karim@example.com' }, cors);
+    assert.equal(byEmail2.body.code, byEmail.body.code);
+    assert.equal(byEmail2.body.existing, true);
+    // Validation + foreign origin blocked.
+    assert.equal((await call('POST', '/api/loyalty/register', { name: 'X' }, cors)).status, 400);
+    assert.equal((await call('POST', '/api/loyalty/register', { name: 'X', phone: '123' }, cors)).status, 400);
+    assert.equal((await call('POST', '/api/loyalty/register', { name: 'X', email: 'pas-un-courriel' }, cors)).status, 400);
+    assert.equal((await call('POST', '/api/loyalty/register', { name: 'Eve', phone: '5145550100' }, { cookie: '', Origin: 'https://evil.example' })).status, 403);
+  });
+
   await t.test('sign out ends the session', async () => {
     const saved = cookie;
     await call('POST', '/api/logout');
