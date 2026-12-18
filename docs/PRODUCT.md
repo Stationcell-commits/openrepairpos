@@ -93,6 +93,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 ### Customers
 - Search by name, phone, email or company. Each customer shows their tickets and invoices.
 - Store credit balance (managers can adjust it).
+- **Digital loyalty card:** identify the customer by phone at the POS (or on their ticket/invoice) and the till shows "Fidélité : X/5 achats". Every fully paid invoice counts as one purchase, repairs included; after 5 paid purchases the customer earns a $20 credit and the counter starts over. When a credit is available, "Appliquer le crédit de fidélité" applies it as a discount on the sale (or on an unpaid invoice, e.g. from a ticket) — taxes are computed on the reduced amount, the total never goes below $0, any unused part of the credit stays on the card, and the credit can never be spent twice. Voiding an invoice gives back the credit it used and un-counts the purchase. The customer page shows a QR code and link to a public balance page (first name and loyalty numbers only, no phone or purchase history) the customer can keep on their phone.
 
 ### Inventory and purchasing
 - Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, supplier product link, low-stock level.
@@ -196,4 +197,3 @@ Don't claim these as available. Public wording: **"We're working on it."** Never
 - **Independent project:** don't present OpenRepairPOS as a Parts4Cells product or say it is sponsored by Parts4Cells. Do keep the disclosure: the app has built-in Parts4Cells reorder links (always on; buying through them is optional, any supplier can be used) and the maintainers have a working relationship with Parts4Cells.
 - **Zero data collection:** the app sends no analytics, usage data, owner emails or shop data to the project or anyone else (owner decision 2026-11-03). Never add telemetry without changing this file and the website first. The fixed utm tag on Parts4Cells links is not telemetry: the app sends nothing; it only labels the link the shop chooses to click.
 - Missing features: say **"We're working on it"**, never a date.
-
