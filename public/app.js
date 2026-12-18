@@ -292,11 +292,12 @@ function bindKanban(reload) {
   });
 }
 
-// Loyalty card line: "Fidélité : X/5 achats" plus the $20 credit when available.
+// Loyalty card line: points balance (1 $ avant taxes = 1 point,
+// 100 points = 10 $) plus the redeemable discount when a tranche is ready.
 function loyaltyLine(c) {
-  const purchases = Math.min(5, Math.max(0, Number(c?.loyalty_purchases ?? c?.loyalty?.purchases) || 0));
-  const credit = Number(c?.loyalty_credit ?? c?.loyalty?.credit) || 0;
-  return `Fidélité : ${purchases}/5 achats${credit > 0 ? ` · <b>Crédit de ${money(credit)} disponible</b>` : ''}`;
+  const points = Math.max(0, Number(c?.loyalty_points ?? c?.loyalty?.points) || 0);
+  const redeemable = Math.floor(points / 100) * 10;
+  return `Fidélité : ${points} points${redeemable > 0 ? ` · <b>Rabais de ${money(redeemable)} disponible</b>` : ''}`;
 }
 function customerPicker(container, onPick) {
   container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Search customer by name or phone…" autocomplete="off"><button type="button" class="btn" id="cnew">+ New customer</button></div><div id="cres"></div>`;
@@ -527,6 +528,7 @@ function invoiceReceiptHTML(inv, S) {
     ${row('Sous-total', money(inv.subtotal))}
     ${inv.discount ? row('Rabais', '−' + money(inv.discount)) : ''}
     ${taxRows}
+    ${inv.loyalty_credit_used ? row(`Rabais fidélité (${inv.loyalty_points_used} points)`, '−' + money(inv.loyalty_credit_used)) : ''}
     <div class="r-row" style="font-size:20px"><b>Total</b><b>${money(inv.total)}</b></div>
     ${row('Payé', money(inv.paid))}
     ${inv.balance > 0 ? row('Solde', money(inv.balance)) : ''}
@@ -838,7 +840,7 @@ async function pageCustomer(el, id) {
   </div><div class="card"><h2>Contact</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>
     <div class="hr"></div><h3>Store credit</h3><div class="stat"><div class="n">${money(c.store_credit)}</div></div>
     <div class="hr"></div><h3>Carte de fidélité</h3><div>${loyaltyLine(c)}</div>
-    <div class="small muted" style="margin-top:4px">Après 5 achats payés (réparations comprises) : crédit de 20 $ sur un achat suivant.</div>
+    <div class="small muted" style="margin-top:4px">1 $ dépensé avant taxes = 1 point (réparations comprises) · 100 points = 10 $ de rabais.</div>
     <div style="width:120px;margin-top:8px">${qrSVG(loyaltyUrl)}</div>
     <div style="background:#fff;padding:8px;border:1px solid var(--line);border-radius:8px;margin-top:8px">${window.code128SVG ? window.code128SVG(loyalty.code) : ''}<div style="text-align:center;font-family:monospace;letter-spacing:2px" class="small">${esc(loyalty.code)}</div></div>
     <div class="small muted" style="margin-top:4px">Code-barres à scanner à la caisse (le client l'a aussi sur sa page de fidélité).</div>
@@ -1022,8 +1024,9 @@ async function pagePOS(el) {
     const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
     const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
     const manualDisc = Math.min(discount, sub);
-    const loyaltyAmt = useLoyalty && customer ? Math.min(Number(customer.loyalty_credit) || 0, Math.max(0, sub - manualDisc)) : 0;
-    const disc = manualDisc + loyaltyAmt; const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
+    // Loyalty tranches come off after taxes: taxes stay on the full amount.
+    const loyaltyAmt = useLoyalty && customer ? Math.min(Math.floor((Number(customer.loyalty_points) || 0) / 100), Math.floor(Math.max(0, sub - manualDisc) / 10)) * 10 : 0;
+    const disc = manualDisc; const taxable = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0));
     if (taxInclusive) {
       // Prices already include the taxes: pull them out of the taxable part.
       // The second tax absorbs the rounding so base + tax1 + tax2 = price.
@@ -1031,12 +1034,12 @@ async function pagePOS(el) {
       const tax1 = Math.round(base * (S.tax_rate / 100) * 100) / 100;
       const tax2 = (S.tax_rate_2 || 0) > 0 ? Math.round((taxable - base - tax1) * 100) / 100 : 0;
       const tax = Math.round((tax1 + tax2) * 100) / 100;
-      return { sub, disc, tax, tax1, tax2, total: Math.round((sub - disc) * 100) / 100 };
+      return { sub, disc, loyaltyAmt, tax, tax1, tax2, total: Math.round((sub - disc - loyaltyAmt) * 100) / 100 };
     }
     const tax1 = Math.round(taxable * (S.tax_rate / 100) * 100) / 100;
     const tax2 = Math.round(taxable * ((S.tax_rate_2 || 0) / 100) * 100) / 100;
     const tax = Math.round((tax1 + tax2) * 100) / 100;
-    return { sub, disc, tax, tax1, tax2, total: Math.round((sub - disc + tax) * 100) / 100 };
+    return { sub, disc, loyaltyAmt, tax, tax1, tax2, total: Math.round((sub - disc + tax - loyaltyAmt) * 100) / 100 };
   };
   const taxRows = (t) => {
     if (taxInclusive) {
@@ -1052,7 +1055,7 @@ async function pagePOS(el) {
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${taxRows(t)}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr>${taxRows(t)}${t.loyaltyAmt ? `<tr><td>Rabais fidélité (après taxes)</td><td class="right">−${money(t.loyaltyAmt)}</td></tr>` : ''}<tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
@@ -1079,13 +1082,13 @@ async function pagePOS(el) {
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
       const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, tax_inclusive: taxInclusive, use_loyalty_credit: useLoyalty, payments: method ? [{ method, reference }] : [] });
-      toast('Sale ' + inv.number + ' saved' + (inv.loyalty_credit_granted > 0 ? ' — crédit de fidélité de 20 $ gagné !' : '')); location.hash = '#/invoices/' + inv.id;
+      toast('Sale ' + inv.number + ' saved' + (inv.loyalty_points_earned > 0 ? ` — ${inv.loyalty_points_earned} points de fidélité gagnés !` : '')); location.hash = '#/invoices/' + inv.id;
     })));
   };
   const showCust = (c) => { customer = c; if (!c) useLoyalty = false;
-    const credit = Number(c?.loyalty_credit) || 0;
+    const redeemable = Math.floor((Number(c?.loyalty_points) || 0) / 100) * 10;
     $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>
-      <div class="small" style="margin-top:4px">${loyaltyLine(c)}${credit > 0 ? ` <button class="btn sm${useLoyalty ? ' primary' : ''}" id="loybtn">${useLoyalty ? 'Crédit de fidélité appliqué ✓' : 'Appliquer le crédit de fidélité'}</button>` : ''}</div>`
+      <div class="small" style="margin-top:4px">${loyaltyLine(c)}${redeemable > 0 ? ` <button class="btn sm${useLoyalty ? ' primary' : ''}" id="loybtn">${useLoyalty ? 'Rabais fidélité appliqué ✓' : `Appliquer le rabais fidélité (−${money(redeemable)} max)`}</button>` : ''}</div>`
       : '<button class="btn sm" id="addc">+ Attach customer</button>';
     if ($('#rmc')) $('#rmc').onclick = () => { showCust(null); draw(); };
     if ($('#loybtn')) $('#loybtn').onclick = () => { useLoyalty = !useLoyalty; showCust(customer); draw(); };
@@ -1147,15 +1150,15 @@ async function pageInvoice(el, id) {
     ? `<tr><td>${esc(taxLbl(S.tax_label || 'Tax 1'))}</td><td class="right">${money(i.tax1)}</td></tr><tr><td>${esc(taxLbl(S.tax_label_2 || 'Tax 2'))}</td><td class="right">${money(i.tax2)}</td></tr>`
     : `<tr><td>${esc(i.tax_inclusive ? taxLbl(S.tax_label || 'Tax') : 'Tax')}</td><td class="right">${money(i.tax)}</td></tr>`;
   const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Receipt' : 'Invoice', i.number, i.created_at)}
-    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.loyalty ? `<br>${loyaltyLine({ loyalty: i.loyalty })}` : ''}${i.loyalty_credit_used > 0 ? `<br>Crédit de fidélité appliqué : −${money(i.loyalty_credit_used)}` : ''}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
+    <p><b>Bill to:</b> ${esc(i.customer_name || 'Walk-in customer')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.loyalty ? `<br>${loyaltyLine({ loyalty: i.loyalty })}` : ''}${i.loyalty_credit_used > 0 ? `<br>Rabais fidélité appliqué : −${money(i.loyalty_credit_used)} (${i.loyalty_points_used} points)` : ''}${i.ticket_number ? `<br><b>Repair ticket:</b> ${esc(i.ticket_number)} · Warranty ${esc(warrantyLabel(i.warranty_days))}` : ''}</p>
     <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Amount</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Discount</td><td class="right">−${money(i.discount)}</td></tr>` : ''}${taxBlock}${i.loyalty_credit_used ? `<tr><td>Rabais fidélité (${i.loyalty_points_used} points, après taxes)</td><td class="right">−${money(i.loyalty_credit_used)}</td></tr>` : ''}<tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Paid</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Balance</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Deposit exceeded the total by ${money(i.overpaid)} — added to the customer's store credit.</td></tr>` : ''}</table>
     ${i.payments.length ? `<p class="small">Payments: ${i.payments.map((p) => `${esc(p.method)} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">${esc(S.terms)}</p></div>`;
   const receiptDoc = () => invoiceReceiptHTML(i, S);
-  const loyaltyBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && (i.loyalty?.credit || 0) > 0
-    ? `<button class="btn" id="loyapply">Appliquer le crédit de fidélité (${money(i.loyalty.credit)})</button>` : '';
+  const loyaltyBtn = i.customer_id && i.status !== 'void' && i.paid === 0 && !(i.loyalty_credit_used > 0) && (i.loyalty?.redeemable || 0) > 0
+    ? `<button class="btn" id="loyapply">Appliquer le rabais fidélité (−${money(Math.min(i.loyalty.redeemable, Math.floor(Math.max(0, i.subtotal - i.discount) / 10) * 10))})</button>` : '';
   el.innerHTML = pageTop(`Invoice <span class="mono">${esc(i.number)}</span> ${statusPill(i.status)}`, `${loyaltyBtn}<button class="btn" id="printdoc">Print</button><button class="btn" id="printreceipt">Print 80mm receipt</button><a class="btn" href="${esc(invoiceMailto(i, S))}">Envoyer par courriel</a><a class="btn" href="${esc(invoiceSmsLink(i, S))}">Envoyer par SMS</a>${i.status !== 'void' ? '<button class="btn" id="additem">Add item</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Take payment</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Void</button>' : ''}`) + `<div class="card">${doc()}</div>`;
-  if ($('#loyapply')) $('#loyapply').onclick = act(async () => { await POST(`/invoices/${i.id}/loyalty-credit`); toast('Crédit de fidélité appliqué'); pageInvoice(el, id); });
+  if ($('#loyapply')) $('#loyapply').onclick = act(async () => { await POST(`/invoices/${i.id}/loyalty-credit`); toast('Rabais fidélité appliqué'); pageInvoice(el, id); });
   $('#printdoc').onclick = () => printHTML(doc());
   $('#printreceipt').onclick = () => printHTML(receiptDoc(), 'receipt');
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('Void this invoice? Stock from retail lines is returned.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
