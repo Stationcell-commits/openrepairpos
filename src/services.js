@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
+const googleWallet = require('./google-wallet');
 
 // Database constraint errors become clear messages instead of "Server error".
 function friendlyError(e) {
@@ -258,14 +259,32 @@ function getLoyalty(customerId) {
 }
 // Public balance by code: first name and loyalty numbers only, never phone,
 // email or purchase history.
-function publicLoyalty(code) {
+async function publicLoyalty(code, origin = '') {
   const c = get('SELECT * FROM customers WHERE loyalty_code = ?', String(code || ''));
   if (!c) throw notFound('Loyalty card');
   const s = getSettings();
+  const loyalty = loyaltyOf(c);
+  // Null until the shop configures its Google Wallet issuer credentials;
+  // the public page only shows the button when a signed link exists.
+  let googleWalletUrl = null;
+  try { googleWalletUrl = await googleWallet.saveUrl(c, loyalty, s, s.public_url || origin); } catch { googleWalletUrl = null; }
   return {
-    first_name: c.first_name, ...loyaltyOf(c), code: undefined, currency: s.currency,
+    first_name: c.first_name, ...loyalty, code: undefined, currency: s.currency,
+    google_wallet_url: googleWalletUrl,
     store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours },
   };
+}
+// Push the new counter/credit to a Google Wallet pass the customer already
+// saved. Background and best-effort: a Google outage never blocks a sale,
+// and nothing is sent unless the shop configured Google Wallet credentials.
+function queueWalletSync(customerId) {
+  if (!customerId || !googleWallet.configured()) return;
+  notify.background((async () => {
+    const c = get('SELECT * FROM customers WHERE id = ?', customerId);
+    if (!c?.loyalty_code) return;
+    const s = getSettings();
+    await googleWallet.syncObject(c, loyaltyOf(c), s, s.public_url || '');
+  })());
 }
 // Count an invoice as a loyalty purchase the first time it is fully paid.
 // Called inside the same tx() as the payment/invoice creation, and guarded
@@ -284,6 +303,7 @@ function loyaltyCountPaid(invoiceId, actor) {
     purchases, money(c.loyalty_credit + granted), inv.customer_id);
   ensureLoyaltyCode(inv.customer_id);
   audit(actor?.name, 'loyalty.purchase', { customer_id: inv.customer_id, invoice: inv.number, purchases, granted });
+  queueWalletSync(inv.customer_id);
 }
 
 // ---------------------------------------------------------------- inventory
@@ -730,6 +750,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     if (loyaltyUsed > 0) {
       run('UPDATE customers SET loyalty_credit = loyalty_credit - ? WHERE id = ?', loyaltyUsed, customer_id);
       audit(actor?.name, 'loyalty.credit_used', { customer_id, invoice: number, amount: loyaltyUsed });
+      queueWalletSync(customer_id);
     }
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
@@ -873,6 +894,7 @@ function applyLoyaltyCredit({ invoice_id }, actor) {
     syncPaid(inv.id);
     loyaltyCountPaid(inv.id, actor); // a credit that covers everything still counts as the visit
     audit(actor?.name, 'loyalty.credit_used', { customer_id: inv.customer_id, invoice: inv.number, amount: used });
+    queueWalletSync(inv.customer_id);
     return getInvoice(inv.id);
   });
 }
@@ -913,6 +935,7 @@ function voidInvoice(id, actor) {
         }
         run('UPDATE customers SET loyalty_purchases = ?, loyalty_credit = ? WHERE id = ?', purchases, Math.max(0, money(credit)), inv.customer_id);
         audit(actor?.name, 'loyalty.void_reversal', { customer_id: inv.customer_id, invoice: inv.number });
+      queueWalletSync(inv.customer_id);
       }
     }
     run("UPDATE invoices SET status = 'void' WHERE id = ?", inv.id);

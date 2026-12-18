@@ -35,7 +35,7 @@ add('POST', '/setup', 'public', (c) => {
 add('POST', '/login', 'public', (c) => { const u = A.login(c.body.email, c.body.password, c.ip); c.login(u.id); return u; });
 add('POST', '/logout', 'tech', (c) => { if (c.user.id) A.endSessions(c.user.id); c.logout(); return { ok: true }; });
 add('GET', '/track/:code', 'public', (c) => S.publicTicket(c.params.code));
-add('GET', '/loyalty/:code', 'public', (c) => S.publicLoyalty(c.params.code));
+add('GET', '/loyalty/:code', 'public', (c) => S.publicLoyalty(c.params.code, c.origin));
 
 // ---- public booking from the shop website (stationcell.ca)
 // The website is static, so its form posts here directly. Only the shop's
