@@ -26,6 +26,8 @@
 
   // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → openrepairpos → Settings → Variables):
   //   SETUP_CODE, SESSION_SECRET, RESEND_API_KEY, EMAIL_FROM, TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM, NOTIFY_WEBHOOK_URL, WEBHOOK_SECRET
+  // Google Wallet loyalty pass (optional): GOOGLE_WALLET_ISSUER_ID, GOOGLE_WALLET_SERVICE_ACCOUNT_EMAIL,
+  //   GOOGLE_WALLET_PRIVATE_KEY (secret), GOOGLE_WALLET_LOGO_URL, GOOGLE_WALLET_CLASS_SUFFIX
 
   "observability": { "enabled": true }
 }
