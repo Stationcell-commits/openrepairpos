@@ -109,6 +109,8 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .sig-img { max-width: 260px; background: #fff; border-radius: 6px; border: 1px solid var(--line); }
 .pos { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; }
 @media (max-width: 1000px) { .pos { grid-template-columns: 1fr; } }
+.pos-secs { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
+.sec-btn { min-height: 80px; padding: 18px 12px; font-size: 19px; font-weight: 700; border-radius: 12px; justify-content: center; text-align: center; white-space: normal; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .tile { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; cursor: pointer; font: inherit; color: var(--ink); }
 .tile:hover { border-color: var(--brand); }

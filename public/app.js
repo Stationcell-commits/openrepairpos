@@ -1022,23 +1022,35 @@ async function pagePrices(el) {
 
 // ------------------------------------------------------------------ point of sale
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0; let section = ''; let taxInclusive = false; let useLoyalty = false; let useWelcome = false;
+  const cart = []; let customer = null; let discount = 0; let section = null; let taxInclusive = false; let useLoyalty = false; let useWelcome = false;
   // Load the whole catalog (up to 5000): the server defaults to 200 rows, and with a
   // large repair catalog the search box would otherwise never find items past the
   // first 200 alphabetically. Tiles still show only the first 60 matches.
   const items = await GET('/items?limit=5000');
-  const sections = S.pos_sections || [];
+  // The shop's eight sections always get a big button, even if the saved
+  // Settings list is missing some (Réparation, Téléphones and Pièce were
+  // absent on screen on 2026-12-22). Extra saved sections keep their place.
+  const normName = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const sections = [...(S.pos_sections || [])];
+  for (const s of ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation', 'Écouteurs', 'Téléphones', 'Pièce']) {
+    if (!sections.some((x) => normName(x) === normName(s))) sections.push(s);
+  }
   // Section buttons match item categories ignoring case, accents and extra spaces.
   const normSec = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   el.innerHTML = pageTop('Point of sale') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="row" id="secs" style="margin-top:10px;flex-wrap:wrap"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
+      <input id="q" placeholder="Scan barcode or search products…" autofocus><div class="pos-secs" id="secs"></div><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
     <div class="card"><h2>Sale</h2><input id="loyscan" placeholder="Scanner la carte de fidélité du client…" autocomplete="off" style="margin-bottom:8px"><div id="cust"></div><div class="hr"></div><div class="row" style="margin:8px 0;flex-wrap:wrap"><input id="mdesc" placeholder="Article manuel — description…" style="flex:1;min-width:140px"><input id="mprice" type="number" min="0" step="0.01" placeholder="Prix" style="width:110px"><button class="btn" id="madd">+ Ajouter</button></div><div id="cart"></div></div></div>`;
   const drawSecs = () => {
-    $('#secs').innerHTML = [''].concat(sections).map((s) => `<button class="btn sm${section === s ? ' primary' : ''}" data-sec="${esc(s)}">${s === '' ? 'All' : esc(s)}</button>`).join('');
-    $$('#secs [data-sec]', el).forEach((b) => (b.onclick = () => { section = b.dataset.sec; drawSecs(); tiles(); }));
+    $('#secs').innerHTML = [''].concat(sections).map((s) => `<button class="btn sec-btn${section === s ? ' primary' : ''}" data-sec="${esc(s)}">${s === '' ? 'All' : esc(s)}</button>`).join('');
+    // Clicking the active section again closes it and hides the products.
+    $$('#secs [data-sec]', el).forEach((b) => (b.onclick = () => { section = section === b.dataset.sec ? null : b.dataset.sec; drawSecs(); tiles(); }));
   };
   const tiles = () => {
     const q = $('#q').value.toLowerCase();
+    // No product grid until a section is tapped; searching or scanning
+    // (typing in the box) always shows matches, across every section
+    // when none is selected.
+    if (!q && section === null) { $('#tiles').innerHTML = '<div class="muted">Choisis une catégorie pour voir les produits, ou scanne / cherche un article.</div>'; return; }
     const list = items.filter((i) => (!section || normSec(i.category) === normSec(section)) && (!q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q))).slice(0, 60);
     $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} left` : ''}</span></button>`).join('') || (section ? '<div class="muted">No items in this section</div>' : '<div class="muted">No match</div>');
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
