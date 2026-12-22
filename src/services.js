@@ -1385,6 +1385,19 @@ function clockStatus(user) {
 
 // ---------------------------------------------------------------- reports
 // All dates are the shop's local calendar days (Settings → Store → Time zone).
+// Money-in figures (revenue, daily sales, payments by method, dashboard
+// "today") are cash-basis: every deposit and payment counts on the day it
+// was actually taken. A deposit taken at check-in counts that day — first
+// as an unapplied ticket deposit, then, once invoiced, as a payment whose
+// created_at is copied from the deposit — and only the balance paid at
+// pickup counts on pickup day, never the invoice total a second time.
+// Store-credit payments are not new money (the cash was counted when the
+// credit was granted, e.g. an excess deposit), so they stay out of the
+// collected totals. Invoiced amount, tax and gross profit stay on the
+// invoice date, since the tax is owed on the sale, not on each payment.
+const collectedRows = `SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id
+                         WHERE i.status <> 'void' AND p.method <> 'store_credit'
+                       UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL`;
 function report({ from, to } = {}) {
   const s = getSettings();
   const today = localToday();
@@ -1394,15 +1407,19 @@ function report({ from, to } = {}) {
   if (f > t) [f, t] = [t, f];
   const day = localDay;
   const inv = `status <> 'void' AND ${day('created_at')} BETWEEN ? AND ?`;
-  const sales = get(`SELECT COUNT(*) AS invoices, COALESCE(SUM(total),0) AS revenue, COALESCE(SUM(tax),0) AS tax,
+  const sales = get(`SELECT COUNT(*) AS invoices, COALESCE(SUM(total),0) AS invoiced, COALESCE(SUM(tax),0) AS tax,
                             COALESCE(SUM(tax1),0) AS tax1, COALESCE(SUM(tax2),0) AS tax2,
                             COALESCE(SUM(MAX(total - paid, 0)),0) AS outstanding FROM invoices WHERE ${inv}`, f, t);
+  const collected = get(`SELECT COALESCE(SUM(amount),0) AS v FROM (${collectedRows}) WHERE ${day('created_at')} BETWEEN ? AND ?`, f, t).v;
   const cogs = get(`SELECT COALESCE(SUM(l.qty * l.unit_cost),0) AS cogs FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
                     WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
   return {
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), tax1: money(sales.tax1), tax2: money(sales.tax2), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
-    daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
+    sales: { ...sales, invoiced: money(sales.invoiced), collected: money(collected), revenue: money(collected), tax: money(sales.tax), tax1: money(sales.tax1), tax2: money(sales.tax2), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.invoiced - sales.tax - cogs) },
+    daily: all(`SELECT d.day, d.revenue,
+                  (SELECT COUNT(*) FROM invoices i WHERE i.status <> 'void' AND ${day('i.created_at')} = d.day) AS invoices
+                FROM (SELECT ${day('created_at')} AS day, ROUND(SUM(amount),2) AS revenue FROM (${collectedRows})
+                      WHERE ${day('created_at')} BETWEEN ? AND ? GROUP BY day) d ORDER BY d.day`, f, t),
     payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
         SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
         UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL)
@@ -1476,7 +1493,7 @@ function dashboard() {
     open_tickets: open.length,
     overdue: open.filter((t) => t.overdue).length,
     ready_for_pickup: open.filter((t) => t.status === 'Ready for pickup').length,
-    today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v),
+    today_revenue: money(get(`SELECT COALESCE(SUM(amount),0) AS v FROM (${collectedRows}) WHERE ${localDay('created_at')} = ?`, today).v),
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
     by_status: s.ticket_statuses.map((st) => ({ status: st, n: open.filter((t) => t.status === st).length })).filter((x) => x.n),

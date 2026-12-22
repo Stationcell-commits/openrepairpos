@@ -134,7 +134,7 @@ function buildServer(actor) {
   tool('book_appointment', 'Book appointment', 'Book a drop-off or repair appointment.',
     { starts_at: z.string().describe('ISO local date-time, e.g. 2026-11-05T14:30'), title: z.string(), customer_id: z.number().int().optional(), name: z.string().optional(), phone: z.string().optional(), minutes: z.number().int().default(30), notes: z.string().default('') },
     WRITE, (a) => S.bookAppointment({ ...a, source: 'ai' }, actor));
-  tool('shop_report', 'Shop report', 'Revenue, profit, profit by repair type, technician hours and commissions, deposits held, top repairs for a date range.',
+  tool('shop_report', 'Shop report', 'Collected and invoiced amounts (deposits count on the day taken, only the balance at pickup), profit, profit by repair type, technician hours and commissions, deposits held, top repairs for a date range.',
     { from: z.string().optional(), to: z.string().optional() }, READ, (a) => S.report(a));
   tool('shop_info', 'Shop info', 'Store name, hours, address, phone, statuses, repair types, team and today\'s dashboard numbers.',
     {}, READ, () => {
