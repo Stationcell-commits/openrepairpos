@@ -109,7 +109,7 @@ const DEFAULT_SETTINGS = {
   p4c_search_url: 'https://parts4cells.com/catalogsearch/result/?q={query}&utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links',
   p4c_account_email: '',
   repair_types: ['Screen replacement', 'Battery replacement', 'Charging port', 'Back glass', 'Camera', 'Water damage', 'Diagnostics', 'Data recovery', 'Software', 'Other'],
-  pos_sections: ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation'],  // buttons on the point-of-sale screen; an item shows under the section matching its category
+  pos_sections: ['Étuis', 'Tempered glass', 'Câble', 'Cube de charge', 'Réparation', 'Écouteurs', 'Téléphones', 'Pièce'],  // buttons on the point-of-sale screen; an item shows under the section matching its category
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
   commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
   webhooks: [],                  // [{ url, events: ['*'] | ['ticket.created', ...] }]
