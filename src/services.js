@@ -658,6 +658,7 @@ function getTicket(idOrNumber) {
   t.notes = all('SELECT n.*, u.name AS user_name FROM ticket_notes n LEFT JOIN users u ON u.id = n.user_id WHERE ticket_id = ? ORDER BY n.id DESC', t.id);
   t.items = all('SELECT * FROM ticket_items WHERE ticket_id = ? ORDER BY id', t.id);
   t.items_total = money(t.items.reduce((a, i) => a + i.qty * i.unit_price, 0));
+  t.invoice_number = t.invoice_id ? get('SELECT number FROM invoices WHERE id = ?', t.invoice_id)?.number : null;
   t.loyalty = loyaltyOf(t);
   t.deposits = all('SELECT d.*, u.name AS user_name FROM ticket_deposits d LEFT JOIN users u ON u.id = d.user_id WHERE ticket_id = ? ORDER BY d.id', t.id);
   t.deposit_total = money(t.deposits.filter((d) => !d.invoice_id).reduce((a, d) => a + d.amount, 0));
