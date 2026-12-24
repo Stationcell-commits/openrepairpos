@@ -421,7 +421,7 @@ async function pageTicket(el, id) {
       <h3 style="margin-top:10px">Post-repair check</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Record</button></div>
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Parts & labor</h2><div class="row"><button class="btn sm" id="addpart">+ Part</button><button class="btn sm" id="addlabor">+ Labor</button><button class="btn sm primary" id="orderpart">Pièce à commander</button></div></div>
-      ${t.items.length ? `<table><tr><th>Description</th><th class="right">Qty</th><th class="right">Price</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(i.kind)}</span></td><td class="right">${i.qty}</td><td class="right">${money(i.qty * i.unit_price)}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
+      ${t.invoice_id ? `<div class="small" style="margin:8px 0">Facture ${esc(t.invoice_number || '')} déjà créée : Parts &amp; labor verrouillé. ${isRole('manager') ? '<button class="btn sm danger" id="fixinv">Corriger (annuler la facture)</button>' : ''}</div>` : ''}${t.items.length ? `<table><tr><th>Description</th><th class="right">Qty</th><th class="right">Price</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(i.kind)}</span></td><td class="right">${i.qty}</td><td class="right">${money(i.qty * i.unit_price)}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
         <tr><td colspan="2"><b id="invtotlbl">Total (before tax)</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td></tr></table>` : `<div class="muted">No parts or labor yet. Estimate: ${money(t.estimate)}</div>`}
     </div>
     <div class="card"><h2>Notes</h2><form id="nf"><textarea name="body" placeholder="Add a note…" required></textarea>
@@ -454,6 +454,7 @@ async function pageTicket(el, id) {
   $('[name=due_date]', el).onchange = (e) => upd(() => ({ due_date: e.target.value }))();
   $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); reload(); });
   $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Copied'));
+  if ($('#fixinv')) $('#fixinv').onclick = act(async () => { if (!confirm('Annuler la facture ' + (t.invoice_number || '') + ' pour corriger Parts & labor ? Tu pourras refaire la facture après correction.')) return; await POST(`/invoices/${t.invoice_id}/void`); toast('Facture annulée — corrige puis refais la facture'); reload(); });
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
   // Same "Taxes incluses" choice as the POS, off by default: checked means
   // the ticket prices already include TPS/TVQ, extracted on the invoice.
