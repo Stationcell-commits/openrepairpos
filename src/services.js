@@ -90,6 +90,8 @@ const DEFAULT_SETTINGS = {
   tax_rate_2: 9.975,    // second sales tax (e.g. TVQ/PST); 0 to disable
   tax_label: 'TPS',
   tax_label_2: 'TVQ',
+  tax_number: '',       // registration number for tax 1 (e.g. TPS), printed on invoices
+  tax_number_2: '',     // registration number for tax 2 (e.g. TVQ), printed on invoices
   ticket_prefix: 'T-',
   invoice_prefix: 'INV-',
   po_prefix: 'PO-',
