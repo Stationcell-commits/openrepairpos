@@ -110,6 +110,7 @@ function loadBuilders() {
     extractFunction('qrECC'),
     extractFunction('qrMatrix'),
     extractFunction('qrSVG'),
+    extractFunction('taxNumbersLine'),
     extractFunction('invoiceReceiptHTML'),
     extractFunction('ticketReceiptHTML'),
     extractLine('const REVIEW_URL = '),
