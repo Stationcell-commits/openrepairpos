@@ -511,6 +511,7 @@ const QR_SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQAAAACLjV
 // by rendering them with sample data. The receipt is narrow and stacked:
 // each line shows the description, then "qty × price" and the amount on
 // the next row, with dashed separators. No wide tables.
+function taxNumbersLine(S) { const parts = []; if (S.tax_number) parts.push(`${S.tax_label || 'TPS'} : ${S.tax_number}`); if (S.tax_number_2) parts.push(`${S.tax_label_2 || 'TVQ'} : ${S.tax_number_2}`); return parts.join(' · '); }
 function invoiceReceiptHTML(inv, S) {
   const sep = '<div class="r-sep"></div>';
   const row = (l, r) => `<div class="r-row"><span>${l}</span><span>${r}</span></div>`;
@@ -523,7 +524,7 @@ function invoiceReceiptHTML(inv, S) {
       : row(`${esc(S.tax_label || 'Tax')} (${esc(S.tax_rate)} %)`, money(inv.tax)));
   return `<div>
     <div class="r-center"><img src="${LOGO_SRC}" class="r-logo" alt="StationCell">
-  <div class="r-tagline">VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES</div><br>${esc(S.store_address)}<br>${esc(S.store_phone)}</div>
+  <div class="r-tagline">VENTE • RÉPARATION • ÉCHANGE • ACCESSOIRES</div><br>${esc(S.store_address)}<br>${esc(S.store_phone)}${taxNumbersLine(S) ? `<br>${esc(taxNumbersLine(S))}` : ''}</div>
     ${sep}
     <div class="r-center"><b style="font-size:21px">${inv.status === 'paid' ? 'Reçu' : 'Facture'} ${esc(inv.number)}</b><br>${dt(inv.created_at)}</div>
     <div>Client : ${esc(inv.customer_name || 'Walk-in')}</div>
@@ -585,6 +586,7 @@ function invoiceEmailText(inv, S) {
     ...(warranty ? [warranty[fr ? 0 : 1]] : []),
     '',
     `${store} — ${address} — ${phone}`,
+    ...(taxNumbersLine(S) ? [taxNumbersLine(S)] : []),
     fr ? `Laissez-nous un avis : ${REVIEW_URL}` : `Leave us a review: ${REVIEW_URL}`,
   ].join('\n');
   return { subject: `${store} — Facture ${inv.number}`, body: `${block(true)}\n\n---\n\n${block(false)}` };
@@ -799,7 +801,7 @@ function ticketReceiptHTML(t, S, trackUrl) {
     </div>`;
 }
 function docHead(title, number, date) {
-  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
+  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div>${taxNumbersLine(S) ? `<div>${esc(taxNumbersLine(S))}</div>` : ''}</div>
     <div style="text-align:right"><div style="font-size:18px;font-weight:700">${esc(title)}</div><div>${esc(number)}</div><div>${dt(date)}</div></div></div>`;
 }
 function signaturePad(onSave) {
@@ -1407,7 +1409,7 @@ async function pageSettings(el, tab = 'store') {
   const t = $('#tab');
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Saved'); });
   if (tab === 'store') {
-    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Store name', inp('store_name', S.store_name))}${field('Phone', inp('store_phone', S.store_phone))}${field('Email', inp('store_email', S.store_email))}${field('Address', inp('store_address', S.store_address))}${field('Hours', inp('store_hours', S.store_hours))}${field('Currency (ISO code)', inp('currency', S.currency))}${field('Tax 1 %', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Tax 1 label', inp('tax_label', S.tax_label || 'Tax'))}${field('Tax 2 % (0 to disable)', inp('tax_rate_2', S.tax_rate_2 || 0, 'type="number" step="0.001" min="0"'))}${field('Tax 2 label', inp('tax_label_2', S.tax_label_2 || 'Tax 2'))}${field('Time zone (for reports and “today”)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Chicago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('Public URL (for tracking links)', inp('public_url', S.public_url, 'placeholder="https://repairs.myshop.com"'))}</div>
+    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Store name', inp('store_name', S.store_name))}${field('Phone', inp('store_phone', S.store_phone))}${field('Email', inp('store_email', S.store_email))}${field('Address', inp('store_address', S.store_address))}${field('Hours', inp('store_hours', S.store_hours))}${field('Currency (ISO code)', inp('currency', S.currency))}${field('Tax 1 %', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Tax 1 label', inp('tax_label', S.tax_label || 'Tax'))}${field('Tax 2 % (0 to disable)', inp('tax_rate_2', S.tax_rate_2 || 0, 'type="number" step="0.001" min="0"'))}${field('Tax 2 label', inp('tax_label_2', S.tax_label_2 || 'Tax 2'))}${field('Numéro TPS (factures)', inp('tax_number', S.tax_number || ''))}${field('Numéro TVQ (factures)', inp('tax_number_2', S.tax_number_2 || ''))}${field('Time zone (for reports and “today”)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Chicago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('Public URL (for tracking links)', inp('public_url', S.public_url, 'placeholder="https://repairs.myshop.com"'))}</div>
       ${field('Terms & conditions (shown at signature and on receipts)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}
       ${field('Point-of-sale sections (one per line — shown as buttons above the products)', `<textarea name="pos_sections" rows="5">${esc((S.pos_sections || []).join('\n'))}</textarea>`)}<button class="btn primary">Save</button></form>`;
     $('#sf').onsubmit = act(async (e) => { const v = form(e.target); const lines = v.pos_sections.split('\n').map((x) => x.trim()).filter(Boolean); S = await PUT('/settings', { store_name: v.store_name, store_phone: v.store_phone, store_email: v.store_email, store_address: v.store_address, store_hours: v.store_hours, currency: v.currency, tax_rate: v.tax_rate, tax_rate_2: v.tax_rate_2, tax_label: v.tax_label, tax_label_2: v.tax_label_2, timezone: v.timezone, public_url: v.public_url, terms: v.terms, pos_sections: lines }); refreshLogo(); toast('Saved'); });
